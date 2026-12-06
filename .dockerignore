@@ -1,0 +1,10 @@
+node_modules
+dist
+build
+data
+.git
+*.local
+.DS_Store
+tsconfig.tsbuildinfo
+Dockerfile
+docker-compose.yml

@@ -1,0 +1,131 @@
+# CLAUDE.md
+
+A guide for agents working on this repo. Read it before changing anything. The README covers what the app does for its user.
+
+## Commands
+
+```sh
+npm run dev        # Vite on :5173 (proxies /api) + Fastify API on 127.0.0.1:5318, both watching
+npm test           # Vitest: src/**/*.test.ts and server/**/*.test.ts
+npx tsc -b         # type-check (strict, noUnusedLocals/Parameters)
+npm start          # vite build, then the server serves dist/ on :5318
+docker compose up -d --build   # container on http://localhost (127.0.0.1:80), data in ~/Documents/BudgetTracker
+```
+
+Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -b && vite build`.
+
+## Safety rules learned the hard way
+
+- **Test on a throwaway server by default.** Start your own server on port 5399 with an in-memory database (see "Browser testing"), test against it, then stop it. Only use `npm run dev` if the user asks.
+- **Never test with Docker Compose.** The Docker container (`docker compose`, http://localhost) is the user's live copy of the app, with their real data in `~/Documents/BudgetTracker`. Don't test against it, and don't run `docker compose up`, `down` or `build`, or rebuild the image, as part of testing.
+- **Never test against the user's running app or real database.** The user often has `npm run dev` running on :5173/:5318, which uses `data/budget.db`. An earlier session ran browser tests against it and wrote test data into their budget. Before any browser test:
+  1. Check the ports with `lsof -nP -iTCP:5173 -iTCP:5318 -iTCP:5399 -sTCP:LISTEN`.
+  2. Run your own throwaway server instead (see "Browser testing").
+  3. Stop it afterwards.
+- **Only read the user's database**, with `sqlite3 data/budget.db "…"`. The server migrates it automatically on start. Don't write to it.
+- **Don't commit or push** unless the user asks.
+- **No native npm dependencies.** npm on this machine blocks install scripts, so packages like `better-sqlite3` won't build. That's why the server uses `node:sqlite`.
+- **No auth, localhost only.** The server binds `HOST` (default `127.0.0.1`), and Docker publishes on `127.0.0.1` only. Keep it that way.
+
+## Architecture
+
+```
+src/model/       pure, framework-free logic (all unit-tested)
+  types.ts       BudgetData and everything in it
+  months.ts      'YYYY-MM' helpers
+  money.ts       pence formatting and parsing
+  calc.ts        cell values, totals, Left to assign, savings, goals, estimates
+  paye.ts        UK PAYE: tax-year rates, tax codes, payslips
+  isa.ts         ISA allowance per tax year
+  view.ts        which months the Budget grid shows per layout
+  reminder.ts    monthly reminder .ics builder
+  validate.ts    validateBudget(): shared by the server (PUT) and JSON import
+  seed.ts        sampleData() / emptyData()
+src/store/
+  useBudgetStore.ts   Zustand store holding BudgetData, with undo/redo and all mutations
+  useAppStore.ts      UI-only state: save status, toast, grid focus month, tour, collapsed groups
+  saveQueue.ts        debounced whole-document PUT with versioning and retry
+  persistence.ts      API client + JSON export/import
+  backup.ts           download/restore helpers (downloadFile)
+src/components/  grid/BudgetGrid.tsx (the spreadsheet), ui.tsx (MoneyInput, MonthSelect,
+                 InlineText, Menu/useMenu, Popover, PillPopover), dialogs, Tour
+src/pages/       one component per route (#/budget, #/recurring, #/salary, #/goals, #/summary, #/settings)
+server/
+  db.ts          node:sqlite schema migrations, loadBudget/saveBudget, prefs, daily snapshots
+  app.ts         buildApp(): Fastify routes (testable with inject)
+  index.ts       entry point (env: BUDGET_DB_PATH, PORT, HOST; --serve-built)
+```
+
+### Data flow
+1. On boot, `main.tsx` gets `/api/budget` and seeds `emptyData()` if the database is empty. It loads the result into `useBudgetStore`, starts `saveQueue`, then gets `/api/prefs`, which may open the tour.
+2. **Every change goes through `mutate(fn)`.** It deep-clones `data`, applies `fn` to the clone, and pushes the old copy onto `past`. That's what makes undo/redo work. Never write to `data` directly.
+3. `saveQueue` watches `data` and, 400ms after the last change, sends `PUT /api/budget {baseVersion, data}` for the **whole document**.
+   - The server runs `validateBudget`, then rewrites every table in one transaction and bumps `meta.version`.
+   - A stale `baseVersion` gets a 409 with the server's copy, and the client adopts it ("Loaded newer changes from another window").
+   - Network errors retry with backoff.
+4. `/api/prefs` (for example `tutorialDone`) is stored separately so it isn't undoable.
+
+### Domain rules
+- **Money:** always integer **pence** (`Pence`). Parse with `parseMoney`, display with `formatMoney` / `formatAmount`. Never use floats for amounts.
+- **Months:** `'YYYY-MM'` strings, which compare correctly as plain strings. `assignments`, `confirmed` and `notes` are all keyed by `` `${month}|${targetId}` `` (`assignmentKey`).
+- **A cell's value:** a manual override (`assignments`) if there is one, otherwise the sum of its recurring rules (`ruleAmount`), otherwise 0. That's `fullValue`.
+  - `cellValue` applies the category's `splitShare`, and is what the budget totals use.
+  - Editing, copying, `fillRight` and `makeRecurring` must use **`fullValue`**. The user always enters the full bill.
+- **Salaries:** a `'paye'` rule's monthly amount is take-home pay, worked out from `rule.salary` with the tax year of that month (April onwards counts as the new tax year).
+- **Estimates:** a category with `estimate: true` shows `~` until confirmed. `setCell` confirms automatically for months up to the current month, and `estimatesToConfirm` lists what's still pending.
+- **Deleting:** removing a category or income calls `purgeTarget`, which removes its rules, assignments, confirmations, notes and goals. Extend it when you add more data keyed by target id.
+- **Yearly figures:** `paye.ts` (`TAX_YEARS`) and `isa.ts` (`LIMITS`) are keyed by the calendar year the tax year starts in.
+  - Unknown years fall back to the nearest known year with `assumed: true`, and the UI says so.
+  - Update them each April **from GOV.UK sources**, cited in a comment. Don't rely on memory.
+  - The tax maths only covers England, Wales and Northern Ireland.
+
+### Adding a field to the budget data
+Use this checklist, since several places must agree:
+1. `src/model/types.ts`.
+2. Both data sets in `src/model/seed.ts`.
+3. `src/model/validate.ts`: validate it, and default it when missing so old JSON backups still import.
+4. `server/db.ts`:
+   - **Add** a new migration to the end of `MIGRATIONS`. Never edit an existing one, because users' databases have already run them.
+   - SQLite can't change a CHECK constraint in place, so rebuild the table (see migration 2).
+   - Then update `loadBudget` and `saveBudget`.
+5. The round-trip test in `server/db.test.ts`, and the expected `user_version` there.
+6. `purgeTarget` in `useBudgetStore.ts`, if it's keyed by target.
+7. Test fixtures that build `BudgetData` by hand (`calc.test.ts`, `isa.test.ts`).
+
+Optional fields on `Settings` (such as `layout`) are stored as JSON in `meta`. They need validation, but no migration.
+
+### Front-end conventions
+- **Styling:** plain CSS. Design tokens are in `styles/tokens.css`: the "ledger pad" palette (pale green paper, green rules, grey for recurring amounts, blue for typed ones, amber and red for status) with a dark mode.
+  - Use the tokens and avoid one-off colours.
+  - Don't add `!important`. Make the selector more specific instead, and watch rule order inside media queries.
+- **Shared components:** use the ones in `ui.tsx` (`useMenu`, `Popover`/`PillPopover`, `MoneyInput`, `MonthSelect`) and the dialog pattern in `SplitDialog`/`IsaDialog` rather than new one-offs.
+- **The Budget grid:**
+  - Keyboard handling lives on the scroll container (`.grid-scroll`, focusable).
+  - `editingRef` stops a blur after Enter/Tab from saving twice.
+  - Copy and paste are only handled when the grid itself has focus, never in text boxes inside it.
+  - Cells carry `data-cell="rowId|month"`.
+  - The Budget page fills the window (`.budget-page` flex column). The grid scrolls internally so its headers, row names and Left to assign stay pinned. Recurring uses the same edge-to-edge treatment (`.wide-page`, `.table-wrap.bleed`).
+- **Tour targets:** the tour (`Tour.tsx`) finds elements by `data-tour="…"`: `add-income`, `add-group`, `months`, `left`, `nav-<route>` and `nav-settings` (the cog). Update the tour if you move or rename those elements.
+- **Writing in the UI:** sentence case, plain verbs, and money in £. Errors say what happened and how to fix it. No ALL-CAPS labels.
+
+## Testing
+
+- **Unit tests** live next to their code (`*.test.ts`). The maths modules are pure and easy to test. The store tests drive `useBudgetStore.getState()` directly. The API tests use `buildApp({ db: openDb(':memory:') })` with `app.inject`.
+- **Vitest and `node:sqlite`:** Vite doesn't recognise `node:sqlite`, so `server/db.ts` loads it with `createRequire`. Keep that.
+- **Where to test:** the throwaway server below is the default. Use `npm run dev` only if the user asks, and never the Docker Compose container.
+- **Browser testing:** Playwright works, but the bundled Chromium in `~/Library/Caches/ms-playwright` must be the arm64 `chromium_headless_shell-*`. The older x86 build fails with spawn error -88. Install Playwright in the scratchpad, never in the project. Use a throwaway server:
+
+```sh
+SP=<scratchpad>; npx vite build --outDir $SP/dist-test --emptyOutDir
+(cd $SP && node --import <repo>/node_modules/tsx/dist/loader.mjs -e "
+const { buildApp } = await import('<repo>/server/app.ts');
+const { openDb, savePrefs, saveBudget } = await import('<repo>/server/db.ts');
+const { sampleData } = await import('<repo>/src/model/seed.ts');
+const db = openDb(':memory:'); savePrefs(db, { tutorialDone: true }); saveBudget(db, sampleData('2026-12'), 0);
+await buildApp({ db, staticDir: '$SP/dist-test' }).listen({ host: '127.0.0.1', port: 5399 });
+" &)
+# ...drive http://localhost:5399 with Playwright, take screenshots...
+pkill -f "port: 5399"; rm -rf $SP/dist-test
+```
+
+Check desktop (1280–1440px wide) and phone (390px) widths, plus dark mode for visual changes.

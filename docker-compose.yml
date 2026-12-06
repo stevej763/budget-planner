@@ -1,0 +1,19 @@
+services:
+  budget:
+    build: .
+    image: budget-planner
+    container_name: budget-planner
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only, so nothing outside this machine can reach it.
+      - "127.0.0.1:80:5318"
+    volumes:
+      # Database and daily backups live outside the project folder.
+      - /Users/stevejones/Budget/Data:/data
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5318/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
