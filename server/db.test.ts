@@ -5,7 +5,19 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sampleData } from '../src/model/seed';
 import { assignmentKey } from '../src/model/types';
-import { dailySnapshot, loadBudget, migrate, MIGRATIONS, openDb, saveBudget, VersionConflict } from './db';
+import {
+  addLoanBalance,
+  dailySnapshot,
+  getSlcUsername,
+  listLoanBalances,
+  loadBudget,
+  migrate,
+  MIGRATIONS,
+  openDb,
+  saveBudget,
+  setSlcUsername,
+  VersionConflict,
+} from './db';
 
 describe('budget database', () => {
   it('starts empty', () => {
@@ -44,11 +56,26 @@ describe('budget database', () => {
     expect(loadBudget(db).version).toBe(2);
   });
 
-  it('runs migrations only once', () => {
+  it('keeps student loan readings and the username apart from the budget', () => {
+    const db = openDb(':memory:');
+    const later = { fetchedAt: '2026-12-06T10:00:00.000Z', balance: 45_000_00, interestRate: 6.2, academicYear: '2026/27', salaryRepayments: 1_234_00, directRepayments: 0, interestAdded: 2_345_67 };
+    const earlier = { fetchedAt: '2026-11-01T09:00:00.000Z', balance: 45_100_00, interestRate: null, academicYear: null, salaryRepayments: null, directRepayments: null, interestAdded: null };
+    addLoanBalance(db, later);
+    addLoanBalance(db, earlier);
+    expect(listLoanBalances(db)).toEqual([earlier, later]);
+    setSlcUsername(db, 'me@example.com');
+    saveBudget(db, sampleData('2026-01'), 0);
+    expect(getSlcUsername(db)).toBe('me@example.com');
+    expect(listLoanBalances(db)).toHaveLength(2);
+    setSlcUsername(db, null);
+    expect(getSlcUsername(db)).toBeNull();
+  });
+
+    it('runs migrations only once', () => {
     const db = openDb(':memory:');
     migrate(db);
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
   });
 
   it('keeps existing data when upgrading from the first schema', () => {

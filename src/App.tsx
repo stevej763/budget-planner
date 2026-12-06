@@ -5,6 +5,7 @@ import { GoalsPage } from './pages/GoalsPage';
 import { RecurringPage } from './pages/RecurringPage';
 import { SalaryPage } from './pages/SalaryPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StudentLoanPage } from './pages/StudentLoanPage';
 import { SummaryPage } from './pages/SummaryPage';
 import { SAVE_LABELS, useAppStore } from './store/useAppStore';
 import { useBudgetStore } from './store/useBudgetStore';
@@ -13,6 +14,7 @@ const ROUTES = [
   { path: 'budget', label: 'Budget', Page: BudgetPage },
   { path: 'recurring', label: 'Recurring', Page: RecurringPage },
   { path: 'salary', label: 'Salary', Page: SalaryPage },
+  { path: 'student-loan', label: 'Student loan', Page: StudentLoanPage },
   { path: 'goals', label: 'Goals', Page: GoalsPage },
   { path: 'summary', label: 'Summary', Page: SummaryPage },
   // Reached from the cog on the right rather than the main nav.

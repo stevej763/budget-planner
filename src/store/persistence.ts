@@ -79,3 +79,59 @@ export async function savePrefs(patch: Prefs): Promise<void> {
     body: JSON.stringify(patch),
   });
 }
+
+// ---- Student loan (Student Finance) ----
+
+export interface LoanBalance {
+  fetchedAt: string;
+  balance: number;
+  interestRate: number | null;
+  academicYear: string | null;
+  salaryRepayments: number | null;
+  directRepayments: number | null;
+  interestAdded: number | null;
+}
+
+export interface StudentLoanState {
+  /** Saved Student Finance username, or null. */
+  username: string | null;
+  /** Whether the server holds the password in memory (forgotten when the app restarts). */
+  unlocked: boolean;
+  /** Oldest first. */
+  history: LoanBalance[];
+}
+
+/** A failed request; `state` is the server's latest state when it sent one back. */
+export class StudentLoanError extends Error {
+  constructor(
+    message: string,
+    readonly state?: StudentLoanState,
+  ) {
+    super(message);
+  }
+}
+
+async function studentLoanRequest(method: string, url: string, body?: unknown): Promise<StudentLoanState> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new StudentLoanError('Couldn’t reach the budget server. Check it’s running and try again.');
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const state = Array.isArray(json.history) ? (json as StudentLoanState) : undefined;
+    throw new StudentLoanError(json.error ?? `Something went wrong (${res.status}). Try again.`, state);
+  }
+  return json;
+}
+
+export const fetchStudentLoanState = () => studentLoanRequest('GET', '/api/student-loan');
+export const studentLoanLogin = (login: { username: string; password: string; secretAnswer: string }) =>
+  studentLoanRequest('PUT', '/api/student-loan/login', login);
+export const refreshStudentLoan = () => studentLoanRequest('POST', '/api/student-loan/refresh');
+export const forgetStudentLoan = (all = false) => studentLoanRequest('DELETE', `/api/student-loan/login${all ? '?all=1' : ''}`);

@@ -71,6 +71,14 @@ Keyboard:
 - **Tax codes:** supports 1257L-style codes, K codes, BR, D0, D1, NT, 0T and emergency (W1/M1/X) codes.
 - **Rates:** 2025/26 to 2027/28 for England, Wales and Northern Ireland. Scottish codes aren't supported yet.
 
+### Student loan
+- Shows your balance, interest rate, and this academic year's repayments and interest, read from the Student Finance website (Student Loans Company). Each check is kept, so you can see the balance over time.
+- **Logging in:** enter your Student Finance username, password and secret answer on the page. Only the **username** is saved. The password and secret answer stay in the server's memory and are never written to the database, backups or logs. When the app restarts (a Docker restart or rebuild, a reboot, or `npm run dev` reloading the server), you'll be asked for them again. **Forget password** clears them straight away.
+- **Limits:**
+  - Student Finance has no public API, so this logs in the way a browser does and reads the page. If they change the site, or add an extra security step such as a texted code, checking will stop working until the app is updated. The page will tell you when that happens.
+  - Checks are limited to one a minute, so a mistyped password can't lock your account.
+  - It's adapted from [uk-student-finance-api](https://github.com/JackMadeley/uk-student-finance-api) (MIT).
+
 ### Goals and ISAs
 - **Savings goals:** set a target and a date. Each shows whether you're on track and how much more to save each month.
 - **ISA allowance:** tag ISA categories and track the £20,000 tax-year allowance (and the Lifetime ISA's £4,000) across all your accounts. A red pill on the Budget page warns if your plan goes over.

@@ -39,6 +39,7 @@
   font-weight: 500;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+  white-space: nowrap;
 }
 
 .nav a:hover {
@@ -1148,4 +1149,44 @@ h2 {
 
 .popover:has(.note-editor) {
   width: min(360px, calc(100vw - 16px));
+}
+
+/* ---------- Student loan ---------- */
+.loan-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+  align-items: start;
+}
+
+.loan-login h2 {
+  margin: 0 0 10px;
+  font-size: var(--text-md);
+}
+
+.loan-login p {
+  margin: 0 0 12px;
+  font-size: var(--text-sm);
+}
+
+.loan-form {
+  display: grid;
+  gap: 12px;
+  max-width: 360px;
+}
+
+.loan-form .field {
+  width: 100%;
+}
+
+.loan-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.loan-login .loan-note {
+  margin: 14px 0 0;
 }

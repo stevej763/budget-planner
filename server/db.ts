@@ -95,6 +95,18 @@ export const MIGRATIONS = [
     PRIMARY KEY (month, target_id)
   );
   `,
+  // 6: student loan balances read from Student Finance. Kept outside the budget document, so not undoable.
+  `
+  CREATE TABLE loan_balances (
+    fetched_at TEXT PRIMARY KEY,
+    balance INTEGER NOT NULL,
+    interest_rate REAL,
+    academic_year TEXT,
+    salary_repayments INTEGER,
+    direct_repayments INTEGER,
+    interest_added INTEGER
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {
@@ -151,6 +163,46 @@ export function savePrefs(db: Db, patch: Partial<Prefs>): Prefs {
   const next = { ...loadPrefs(db), ...patch };
   setMeta(db, 'prefs', JSON.stringify(next));
   return next;
+}
+
+/** The Student Finance username. Only the username is stored; the password stays in memory (see slcSession.ts). */
+export function getSlcUsername(db: Db): string | null {
+  return getMeta(db, 'slcUsername') ?? null;
+}
+
+export function setSlcUsername(db: Db, username: string | null) {
+  if (username === null) db.prepare("DELETE FROM meta WHERE key = 'slcUsername'").run();
+  else setMeta(db, 'slcUsername', username);
+}
+
+export interface LoanBalance {
+  /** ISO timestamp of when it was read. */
+  fetchedAt: string;
+  balance: number;
+  interestRate: number | null;
+  academicYear: string | null;
+  salaryRepayments: number | null;
+  directRepayments: number | null;
+  interestAdded: number | null;
+}
+
+export function addLoanBalance(db: Db, b: LoanBalance) {
+  db.prepare(
+    `INSERT OR REPLACE INTO loan_balances
+       (fetched_at, balance, interest_rate, academic_year, salary_repayments, direct_repayments, interest_added)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(b.fetchedAt, b.balance, b.interestRate, b.academicYear, b.salaryRepayments, b.directRepayments, b.interestAdded);
+}
+
+/** Every balance read so far, oldest first. */
+export function listLoanBalances(db: Db): LoanBalance[] {
+  return db
+    .prepare(
+      `SELECT fetched_at AS fetchedAt, balance, interest_rate AS interestRate, academic_year AS academicYear,
+              salary_repayments AS salaryRepayments, direct_repayments AS directRepayments, interest_added AS interestAdded
+       FROM loan_balances ORDER BY fetched_at`,
+    )
+    .all() as unknown as LoanBalance[];
 }
 
 export function getVersion(db: Db): number {

@@ -25,6 +25,7 @@ Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -
 - **Only read the user's database**, with `sqlite3 data/budget.db "…"`. The server migrates it automatically on start. Don't write to it.
 - **Don't commit or push** unless the user asks.
 - **No native npm dependencies.** npm on this machine blocks install scripts, so packages like `better-sqlite3` won't build. That's why the server uses `node:sqlite`.
+- **Never send requests to the real Student Finance site** in tests or browser checks. Use `fakeSlc()` from `server/slcFake.ts`. Its password and secret answer are only ever held in memory (`SlcSession`); keep them out of the db, logs and error messages.
 - **No auth, localhost only.** The server binds `HOST` (default `127.0.0.1`), and Docker publishes on `127.0.0.1` only. Keep it that way.
 
 ## Architecture
@@ -49,10 +50,13 @@ src/store/
   backup.ts           download/restore helpers (downloadFile)
 src/components/  grid/BudgetGrid.tsx (the spreadsheet), ui.tsx (MoneyInput, MonthSelect,
                  InlineText, Menu/useMenu, Popover, PillPopover), dialogs, Tour
-src/pages/       one component per route (#/budget, #/recurring, #/salary, #/goals, #/summary, #/settings)
+src/pages/       one component per route (#/budget, #/recurring, #/salary, #/student-loan, #/goals, #/summary, #/settings)
 server/
   db.ts          node:sqlite schema migrations, loadBudget/saveBudget, prefs, daily snapshots
   app.ts         buildApp(): Fastify routes (testable with inject)
+  slc.ts         Student Finance scraper: login flow, cookie jar, summary parser
+  slcSession.ts  holds the SLC password/secret answer in memory only; never persist them
+  slcFake.ts     fake SLC site for tests and browser checks (pass buildApp({ slc: fakeSlc() }))
   index.ts       entry point (env: BUDGET_DB_PATH, PORT, HOST; --serve-built)
 ```
 
