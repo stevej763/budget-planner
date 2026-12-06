@@ -1,3 +1,4 @@
+import type { LoanReading } from '../model/studentLoan';
 import type { BudgetData } from '../model/types';
 import { validateBudget } from '../model/validate';
 
@@ -82,23 +83,13 @@ export async function savePrefs(patch: Prefs): Promise<void> {
 
 // ---- Student loan (Student Finance) ----
 
-export interface LoanBalance {
-  fetchedAt: string;
-  balance: number;
-  interestRate: number | null;
-  academicYear: string | null;
-  salaryRepayments: number | null;
-  directRepayments: number | null;
-  interestAdded: number | null;
-}
-
 export interface StudentLoanState {
   /** Saved Student Finance username, or null. */
   username: string | null;
   /** Whether the server holds the password in memory (forgotten when the app restarts). */
   unlocked: boolean;
   /** Oldest first. */
-  history: LoanBalance[];
+  history: LoanReading[];
 }
 
 /** A failed request; `state` is the server's latest state when it sent one back. */

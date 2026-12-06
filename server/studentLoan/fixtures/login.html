@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!--
+  The Student Finance login page (logon.slc.co.uk/welcome/secured/login), as served in December 2026, cut down to
+  the form. Token values are made up.
+-->
+<html lang="en">
+<body>
+<form action="login" method="POST">
+                <input type="hidden" name="_csrf" value="csrf-token-1"/>
+
+                <h1 class="govuk-heading-m govuk-fieldset__heading-override" id="Login">
+Login                </h1>
+                    <div class="govuk-form-group ">
+                        <div class="govuk-form-group">
+                            <label class="govuk-label" id="title-email-crn" for="userId">
+                                Email address <span
+                                        class="govuk-!-font-weight-regular">or</span> Customer Reference Number (CRN)
+                            </label>
+    <input type="text" id="userId" name="userId" value="" class='govuk-input govuk-input--width-10' autocomplete='off'    >
+                        </div>
+                    </div>
+
+                    <div class="govuk-form-group ">
+                        <div class="govuk-form-group">
+                            <label class="govuk-label" id="title-password" for="password">
+Password                            </label>
+    <input type="password" id="password" name="password" value="" class='govuk-input govuk-input--width-10' autocomplete='off' aria-label='Password'    >
+
+                        </div>
+                    </div>
+
+                <div class="govuk-checkboxes" id="revealPasswordDiv" style="display:none">
+                    <div class="govuk-checkboxes__item">
+                        <input class="govuk-checkboxes__input" id="revealPassword" name="revealPassword"
+                               type="checkbox"
+                               onclick="showPasswd()">
+                        <label class="govuk-label govuk-checkboxes__label govuk-!-font-weight-regular"
+                               id="revealPassword_section"
+                               for="revealPassword">
+Show password                        </label>
+                    </div>
+                </div>
+
+                <div class="govuk-form-group">
+                    <input type="hidden" name="lt" value="LT-1-test">
+                    <input type="hidden" name="execution" value="e1s1">
+                    <input type="hidden" name="_eventId" value="submit">
+                </div>
+
+                <button name="continue-button" id="continue-button" type="submit" class="govuk-button data-set-spinner">
+Continue                </button>
+
+            </form>
+</body>
+</html>

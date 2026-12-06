@@ -73,6 +73,7 @@ Keyboard:
 
 ### Student loan
 - Shows your balance, interest rate, and this academic year's repayments and interest, read from the Student Finance website (Student Loans Company). Each check is kept, so you can see the balance over time.
+- **When it's paid off:** projects the balance month by month from the latest figures (interest at the current rate, then your repayment) and shows when it's paid off, or, for Plan 2, when it's written off (30 years after the April you were first due to repay). The monthly repayment comes from a Plan 2 salary on the Salary page, or your average so far this tax year; you can try other amounts. It's a guide: real rates and repayments change each year.
 - **Logging in:** enter your Student Finance username, password and secret answer on the page. Only the **username** is saved. The password and secret answer stay in the server's memory and are never written to the database, backups or logs. When the app restarts (a Docker restart or rebuild, a reboot, or `npm run dev` reloading the server), you'll be asked for them again. **Forget password** clears them straight away.
 - **Limits:**
   - Student Finance has no public API, so this logs in the way a browser does and reads the page. If they change the site, or add an extra security step such as a texted code, checking will stop working until the app is updated. The page will tell you when that happens.

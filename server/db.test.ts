@@ -6,10 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { sampleData } from '../src/model/seed';
 import { assignmentKey } from '../src/model/types';
 import {
-  addLoanBalance,
+  addLoanReading,
   dailySnapshot,
   getSlcUsername,
-  listLoanBalances,
+  listLoanReadings,
   loadBudget,
   migrate,
   MIGRATIONS,
@@ -58,24 +58,37 @@ describe('budget database', () => {
 
   it('keeps student loan readings and the username apart from the budget', () => {
     const db = openDb(':memory:');
-    const later = { fetchedAt: '2026-12-06T10:00:00.000Z', balance: 45_000_00, interestRate: 6.2, academicYear: '2026/27', salaryRepayments: 1_234_00, directRepayments: 0, interestAdded: 2_345_67 };
-    const earlier = { fetchedAt: '2026-11-01T09:00:00.000Z', balance: 45_100_00, interestRate: null, academicYear: null, salaryRepayments: null, directRepayments: null, interestAdded: null };
-    addLoanBalance(db, later);
-    addLoanBalance(db, earlier);
-    expect(listLoanBalances(db)).toEqual([earlier, later]);
+    const earlier = { fetchedAt: '2026-11-01T09:00:00.000Z', balance: 45_100_00, interestRate: null, taxYear: null, salaryRepayments: null, directRepayments: null, interestAdded: null, balanceAsOf: null, crn: null, planType: null };
+    const later = { fetchedAt: '2026-12-06T10:00:00.000Z', balance: 45_000_00, interestRate: 4.1, taxYear: '2026-27', salaryRepayments: 1_234_00, directRepayments: 0, interestAdded: 2_345_67, balanceAsOf: '2026-12-05', crn: '11111111111', planType: 'Plan 2' };
+    addLoanReading(db, earlier);
+    addLoanReading(db, later);
+    expect(listLoanReadings(db)).toEqual([earlier, later]);
+    // The same figures again only move the last reading's time forward.
+    addLoanReading(db, { ...later, fetchedAt: '2026-12-07T08:00:00.000Z' });
+    expect(listLoanReadings(db)).toEqual([earlier, { ...later, fetchedAt: '2026-12-07T08:00:00.000Z' }]);
     setSlcUsername(db, 'me@example.com');
     saveBudget(db, sampleData('2026-01'), 0);
     expect(getSlcUsername(db)).toBe('me@example.com');
-    expect(listLoanBalances(db)).toHaveLength(2);
+    expect(listLoanReadings(db)).toHaveLength(2);
     setSlcUsername(db, null);
     expect(getSlcUsername(db)).toBeNull();
   });
 
-    it('runs migrations only once', () => {
+  it('keeps the year of readings saved before it was renamed to the tax year', () => {
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+    const db = new DatabaseSync(':memory:');
+    for (const m of MIGRATIONS.slice(0, 7)) db.exec(m);
+    db.exec('PRAGMA user_version = 7');
+    db.exec(`INSERT INTO loan_balances (fetched_at, balance, academic_year) VALUES ('2026-12-06T10:00:00.000Z', 100, '2026-27')`);
+    migrate(db);
+    expect(listLoanReadings(db)[0]).toMatchObject({ balance: 100, taxYear: '2026-27' });
+  });
+
+  it('runs migrations only once', () => {
     const db = openDb(':memory:');
     migrate(db);
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(8);
   });
 
   it('keeps existing data when upgrading from the first schema', () => {

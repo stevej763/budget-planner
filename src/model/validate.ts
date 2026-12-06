@@ -55,6 +55,13 @@ export function validateBudget(value: unknown): BudgetData {
     d.settings.layout === undefined || ['range', 'month', 'compare'].includes(d.settings.layout as string),
     'settings.layout must be range, month or compare.',
   );
+  check(
+    d.settings.studentLoanFirstRepaymentYear === undefined ||
+      (isInt(d.settings.studentLoanFirstRepaymentYear) &&
+        d.settings.studentLoanFirstRepaymentYear >= 1990 &&
+        d.settings.studentLoanFirstRepaymentYear <= 2100),
+    'settings.studentLoanFirstRepaymentYear must be a year, such as 2019.',
+  );
 
   list(d, 'groups', (g, at) => {
     check(typeof g.name === 'string', `${at}.name must be text.`);

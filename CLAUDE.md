@@ -25,7 +25,7 @@ Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -
 - **Only read the user's database**, with `sqlite3 data/budget.db "…"`. The server migrates it automatically on start. Don't write to it.
 - **Don't commit or push** unless the user asks.
 - **No native npm dependencies.** npm on this machine blocks install scripts, so packages like `better-sqlite3` won't build. That's why the server uses `node:sqlite`.
-- **Never send requests to the real Student Finance site** in tests or browser checks. Use `fakeSlc()` from `server/slcFake.ts`. Its password and secret answer are only ever held in memory (`SlcSession`); keep them out of the db, logs and error messages.
+- **Never send requests to the real Student Finance site** in tests or browser checks. Use `fakeSlc()` from `server/studentLoan/fake.ts`. The password and secret answer are only ever held in memory (in `studentLoanRoutes`); keep them out of the db, logs, responses and error messages.
 - **No auth, localhost only.** The server binds `HOST` (default `127.0.0.1`), and Docker publishes on `127.0.0.1` only. Keep it that way.
 
 ## Architecture
@@ -38,6 +38,7 @@ src/model/       pure, framework-free logic (all unit-tested)
   calc.ts        cell values, totals, Left to assign, savings, goals, estimates
   paye.ts        UK PAYE: tax-year rates, tax codes, payslips
   isa.ts         ISA allowance per tax year
+  studentLoan.ts student loan payoff projection, Plan 2 write-off, repayment estimates
   view.ts        which months the Budget grid shows per layout
   reminder.ts    monthly reminder .ics builder
   validate.ts    validateBudget(): shared by the server (PUT) and JSON import
@@ -54,9 +55,15 @@ src/pages/       one component per route (#/budget, #/recurring, #/salary, #/stu
 server/
   db.ts          node:sqlite schema migrations, loadBudget/saveBudget, prefs, daily snapshots
   app.ts         buildApp(): Fastify routes (testable with inject)
-  slc.ts         Student Finance scraper: login flow, cookie jar, summary parser
-  slcSession.ts  holds the SLC password/secret answer in memory only; never persist them
-  slcFake.ts     fake SLC site for tests and browser checks (pass buildApp({ slc: fakeSlc() }))
+  studentLoan/   reads the balance from Student Finance (no API, so it signs in like a browser)
+    client.ts    the sign-in flow, step by step, as the live site does it (documented at the top)
+    browser.ts   cookie jar (RFC 6265), redirects (up to 20), form posts, request trace
+    pages.ts     Page (parsed once): what kind it is, its forms; readBalancePage()
+    errors.ts    SlcError: user message plus detail/trace that never hold login details or token values
+    tlsChain.ts  fetches a server's missing intermediate certificate (AIA), as browsers do; TLS checks stay on
+    routes.ts    /api/student-loan; holds the password in memory only, one check a minute
+    fake.ts      replays the live sign-in on .test hosts for tests and browser checks: buildApp({ slc: fakeSlc() })
+    fixtures/    the real login and balance page markup, with made-up details
   index.ts       entry point (env: BUDGET_DB_PATH, PORT, HOST; --serve-built)
 ```
 

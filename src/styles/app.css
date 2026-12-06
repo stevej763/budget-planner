@@ -1187,6 +1187,43 @@ h2 {
   align-items: center;
 }
 
-.loan-login .loan-note {
-  margin: 14px 0 0;
+.loan-forecast {
+  margin-top: 20px;
+}
+
+.loan-headline {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+}
+
+.loan-headline strong {
+  font-size: var(--text-lg);
+  letter-spacing: -0.01em;
+}
+
+.loan-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  margin-bottom: 14px;
+}
+
+.loan-controls .label {
+  max-width: 300px;
+}
+
+.loan-year {
+  width: 110px;
+}
+
+.btn-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--pen);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

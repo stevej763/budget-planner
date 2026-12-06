@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
+import type { LoanReading } from '../src/model/studentLoan';
 import type { BudgetData, Category, Frequency, IsaType, RecurringRule } from '../src/model/types';
 
 // Loaded via require because Vite (used by Vitest) doesn't yet recognise the newer `node:sqlite` builtin.
@@ -107,6 +108,16 @@ export const MIGRATIONS = [
     interest_added INTEGER
   );
   `,
+  // 7: more from the Student Finance balance page.
+  `
+  ALTER TABLE loan_balances ADD COLUMN balance_as_of TEXT;
+  ALTER TABLE loan_balances ADD COLUMN crn TEXT;
+  ALTER TABLE loan_balances ADD COLUMN plan_type TEXT;
+  `,
+  // 8: the year on the balance page is the tax year (from 6 April), not the academic year.
+  `
+  ALTER TABLE loan_balances RENAME COLUMN academic_year TO tax_year;
+  `,
 ];
 
 export function openDb(path: string): Db {
@@ -165,7 +176,9 @@ export function savePrefs(db: Db, patch: Partial<Prefs>): Prefs {
   return next;
 }
 
-/** The Student Finance username. Only the username is stored; the password stays in memory (see slcSession.ts). */
+// ---- Student loan (see studentLoan/). Kept outside the budget document, so not undoable. ----
+
+/** The Student Finance username. The password and secret answer are never stored (see studentLoan/routes.ts). */
 export function getSlcUsername(db: Db): string | null {
   return getMeta(db, 'slcUsername') ?? null;
 }
@@ -175,34 +188,34 @@ export function setSlcUsername(db: Db, username: string | null) {
   else setMeta(db, 'slcUsername', username);
 }
 
-export interface LoanBalance {
-  /** ISO timestamp of when it was read. */
-  fetchedAt: string;
-  balance: number;
-  interestRate: number | null;
-  academicYear: string | null;
-  salaryRepayments: number | null;
-  directRepayments: number | null;
-  interestAdded: number | null;
-}
+const READING_COLUMNS = `fetched_at AS fetchedAt, balance, balance_as_of AS balanceAsOf, interest_rate AS interestRate,
+  tax_year AS taxYear, salary_repayments AS salaryRepayments, direct_repayments AS directRepayments,
+  interest_added AS interestAdded, crn, plan_type AS planType`;
 
-export function addLoanBalance(db: Db, b: LoanBalance) {
+const FIGURES = ['balance', 'balanceAsOf', 'interestRate', 'taxYear', 'salaryRepayments', 'directRepayments', 'interestAdded', 'crn', 'planType'] as const;
+
+/**
+ * Records a reading. Student Finance only updates the balance every so often, so when nothing has changed since
+ * the last reading, that reading's time is moved forward instead of adding a repeat.
+ */
+export function addLoanReading(db: Db, r: LoanReading) {
+  const latest = db.prepare(`SELECT ${READING_COLUMNS} FROM loan_balances ORDER BY fetched_at DESC LIMIT 1`).get() as
+    | LoanReading
+    | undefined;
+  if (latest && FIGURES.every((k) => latest[k] === r[k])) {
+    db.prepare('UPDATE loan_balances SET fetched_at = ? WHERE fetched_at = ?').run(r.fetchedAt, latest.fetchedAt);
+    return;
+  }
   db.prepare(
     `INSERT OR REPLACE INTO loan_balances
-       (fetched_at, balance, interest_rate, academic_year, salary_repayments, direct_repayments, interest_added)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(b.fetchedAt, b.balance, b.interestRate, b.academicYear, b.salaryRepayments, b.directRepayments, b.interestAdded);
+       (fetched_at, balance, balance_as_of, interest_rate, tax_year, salary_repayments, direct_repayments, interest_added, crn, plan_type)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(r.fetchedAt, ...FIGURES.map((k) => r[k]));
 }
 
-/** Every balance read so far, oldest first. */
-export function listLoanBalances(db: Db): LoanBalance[] {
-  return db
-    .prepare(
-      `SELECT fetched_at AS fetchedAt, balance, interest_rate AS interestRate, academic_year AS academicYear,
-              salary_repayments AS salaryRepayments, direct_repayments AS directRepayments, interest_added AS interestAdded
-       FROM loan_balances ORDER BY fetched_at`,
-    )
-    .all() as unknown as LoanBalance[];
+/** Every reading, oldest first. */
+export function listLoanReadings(db: Db): LoanReading[] {
+  return db.prepare(`SELECT ${READING_COLUMNS} FROM loan_balances ORDER BY fetched_at`).all() as unknown as LoanReading[];
 }
 
 export function getVersion(db: Db): number {

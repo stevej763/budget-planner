@@ -10,6 +10,8 @@ export interface Settings {
   visibleMonths: number;
   /** How the budget grid is laid out; missing means 'range'. */
   layout?: BudgetLayout;
+  /** The year of the April you were first due to repay a Plan 2 student loan; it's written off 30 years later. */
+  studentLoanFirstRepaymentYear?: number;
 }
 
 /** 'range' shows `visibleMonths` months, 'month' one month, 'compare' a month and the one before it. */
