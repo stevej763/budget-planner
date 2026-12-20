@@ -118,6 +118,15 @@ export const MIGRATIONS = [
   `
   ALTER TABLE loan_balances RENAME COLUMN academic_year TO tax_year;
   `,
+  // 9: login sessions (see auth.ts). Only a hash of each session token is stored.
+  `
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {
@@ -174,6 +183,60 @@ export function savePrefs(db: Db, patch: Partial<Prefs>): Prefs {
   const next = { ...loadPrefs(db), ...patch };
   setMeta(db, 'prefs', JSON.stringify(next));
   return next;
+}
+
+// ---- Login (see auth.ts) ----
+
+/** The app password as an encoded scrypt hash (see auth.ts), or null if none has been set yet. */
+export function getPasswordHash(db: Db): string | null {
+  return getMeta(db, 'passwordHash') ?? null;
+}
+
+export function setPasswordHash(db: Db, hash: string) {
+  setMeta(db, 'passwordHash', hash);
+}
+
+export interface SessionRow {
+  tokenHash: string;
+  createdAt: string;
+  lastSeen: string;
+  expiresAt: string;
+}
+
+const SESSION_COLUMNS = 'token_hash AS tokenHash, created_at AS createdAt, last_seen AS lastSeen, expires_at AS expiresAt';
+
+export function addSession(db: Db, s: SessionRow) {
+  db.prepare('INSERT INTO sessions (token_hash, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?)').run(
+    s.tokenHash,
+    s.createdAt,
+    s.lastSeen,
+    s.expiresAt,
+  );
+}
+
+export function getSession(db: Db, tokenHash: string): SessionRow | null {
+  return (db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE token_hash = ?`).get(tokenHash) as unknown as SessionRow) ?? null;
+}
+
+export function touchSession(db: Db, tokenHash: string, lastSeen: string, expiresAt: string) {
+  db.prepare('UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?').run(lastSeen, expiresAt, tokenHash);
+}
+
+export function deleteSession(db: Db, tokenHash: string) {
+  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+}
+
+/** Ends every session except `keep` (if given). Returns how many were ended. */
+export function deleteOtherSessions(db: Db, keep: string | null = null): number {
+  return Number(db.prepare('DELETE FROM sessions WHERE token_hash IS NOT ?').run(keep).changes);
+}
+
+export function deleteExpiredSessions(db: Db, now: string) {
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+}
+
+export function countSessions(db: Db): number {
+  return (db.prepare('SELECT count(*) AS n FROM sessions').get() as { n: number }).n;
 }
 
 // ---- Student loan (see studentLoan/). Kept outside the budget document, so not undoable. ----

@@ -88,7 +88,7 @@ describe('budget database', () => {
     const db = openDb(':memory:');
     migrate(db);
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(8);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(9);
   });
 
   it('keeps existing data when upgrading from the first schema', () => {

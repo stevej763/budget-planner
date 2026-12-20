@@ -92,6 +92,14 @@
   background: var(--red);
 }
 
+.save-status[data-status='locked'] {
+  color: var(--amber);
+}
+
+.save-status[data-status='locked']::before {
+  background: var(--amber);
+}
+
 .page-host {
   overflow: auto;
   min-height: 0;
@@ -1226,4 +1234,31 @@ h2 {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* ---------- Login ---------- */
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.login .field {
+  width: 100%;
+  height: 34px;
+}
+
+.login .btn-primary {
+  justify-self: start;
+}
+
+.account-form {
+  display: grid;
+  gap: 12px;
+  max-width: 360px;
+}
+
+.account-form .field {
+  width: 100%;
 }

@@ -1,3 +1,4 @@
+import { Unauthorized, useAuthStore } from './auth';
 import { putBudget, SaveConflict, SaveRejected } from './persistence';
 import { useAppStore } from './useAppStore';
 import { useBudgetStore } from './useBudgetStore';
@@ -21,7 +22,7 @@ export function startSaveQueue(initialVersion: number) {
   // The data the server last refused as invalid. It isn't retried until the user changes something.
   let rejected: unknown;
 
-  const setStatus = (saveStatus: 'saved' | 'saving' | 'offline' | 'error') => useAppStore.setState({ saveStatus });
+  const setStatus = (saveStatus: 'saved' | 'saving' | 'offline' | 'error' | 'locked') => useAppStore.setState({ saveStatus });
 
   const schedule = (delay: number) => {
     clearTimeout(timer);
@@ -53,6 +54,10 @@ export function startSaveQueue(initialVersion: number) {
         dirty = false;
         setStatus('saved');
         useAppStore.getState().showToast('Loaded newer changes from another window.');
+      } else if (err instanceof Unauthorized) {
+        // Logged out (the session lapsed or was ended). Keep the edit; it's sent once the login screen is passed.
+        dirty = true;
+        setStatus('locked');
       } else if (err instanceof SaveRejected) {
         // Retrying the same data would fail the same way. Keep it unsaved and say why; the next edit tries again.
         dirty = true;
@@ -80,6 +85,10 @@ export function startSaveQueue(initialVersion: number) {
     dirty = true;
     setStatus('saving');
     schedule(DEBOUNCE_MS);
+  });
+
+  useAuthStore.subscribe((s, prev) => {
+    if (prev.locked && !s.locked && dirty) schedule(0);
   });
 
   window.addEventListener('beforeunload', (e) => {

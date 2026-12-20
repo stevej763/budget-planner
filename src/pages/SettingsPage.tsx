@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MonthSelect } from '../components/ui';
 import { currentMonth, formatMonth } from '../model/months';
 import { emptyData, sampleData } from '../model/seed';
 import { reminderIcs } from '../model/reminder';
+import { api, changePassword, logOut, logOutOthers } from '../store/auth';
 import { downloadBackup, downloadFile, restoreBackup } from '../store/backup';
 import { SAVE_LABELS, useAppStore } from '../store/useAppStore';
 import { useBudgetStore, useData } from '../store/useBudgetStore';
@@ -20,7 +21,7 @@ export function SettingsPage() {
   const saveStatus = useAppStore((s) => s.saveStatus);
   const [storage, setStorage] = useState<{ dbPath: string | null; snapshotDir: string | null } | null>(null);
   useEffect(() => {
-    fetch('/api/health')
+    api('/api/info')
       .then((r) => r.json())
       .then(setStorage)
       .catch(() => setStorage(null));
@@ -40,7 +41,7 @@ export function SettingsPage() {
       <div className="page-head">
         <div>
           <h1>Settings</h1>
-          <p>Your budget is saved automatically to a database file on this computer.</p>
+          <p>Your budget is saved automatically to a database file on the server.</p>
         </div>
       </div>
 
@@ -69,6 +70,9 @@ export function SettingsPage() {
           </span>
         </div>
       </section>
+
+      <h2>Login</h2>
+      <AccountPanel />
 
       <h2>Backups</h2>
       <section className="panel" style={{ display: 'grid', gap: 12, maxWidth: 640 }}>
@@ -183,5 +187,124 @@ export function SettingsPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+const MIN_PASSWORD = 10;
+
+/** Change the app password, and log out this device or every other one. */
+function AccountPanel() {
+  const showToast = useAppStore((s) => s.showToast);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const mismatch = again !== '' && again !== next;
+  const tooShort = next !== '' && [...next].length < MIN_PASSWORD;
+
+  const ended = (n: number) => (n === 0 ? 'No other devices were logged in.' : `${n} other ${n === 1 ? 'device was' : 'devices were'} logged out.`);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (mismatch || tooShort) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const n = await changePassword(current, next);
+      setCurrent('');
+      setNext('');
+      setAgain('');
+      showToast(`Password changed. ${ended(n)}`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel" style={{ display: 'grid', gap: 16, maxWidth: 640 }}>
+      <p style={{ margin: 0 }} className="muted">
+        You stay logged in on each device for 30 days after you last use it. Log out on shared computers.
+      </p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          className="btn"
+          onClick={async () => {
+            await logOut().catch(() => undefined);
+            location.reload();
+          }}
+        >
+          Log out
+        </button>
+        <button
+          className="btn"
+          onClick={() =>
+            logOutOthers().then(
+              (n) => showToast(ended(n)),
+              (err: Error) => showToast(err.message),
+            )
+          }
+        >
+          Log out other devices
+        </button>
+      </div>
+
+      <form className="account-form" onSubmit={submit} aria-labelledby="change-password-title">
+        <h3 id="change-password-title" style={{ margin: 0 }}>
+          Change password
+        </h3>
+        <input type="text" name="username" autoComplete="username" value="budget" readOnly hidden />
+        <label className="label">
+          Current password
+          <input
+            className="field"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </label>
+        <label className="label">
+          New password
+          <input
+            className="field"
+            type="password"
+            autoComplete="new-password"
+            required
+            aria-invalid={tooShort}
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <span className="hint">At least {MIN_PASSWORD} characters. Other devices will be logged out.</span>
+        </label>
+        <label className="label">
+          New password again
+          <input
+            className="field"
+            type="password"
+            autoComplete="new-password"
+            required
+            aria-invalid={mismatch}
+            value={again}
+            onChange={(e) => setAgain(e.target.value)}
+          />
+          {mismatch && <span className="hint is-over">The new passwords don’t match.</span>}
+        </label>
+        {error && (
+          <p role="alert" className="is-over" style={{ margin: 0, fontSize: 13 }}>
+            {error}
+          </p>
+        )}
+        <div>
+          <button className="btn btn-primary" type="submit" disabled={busy || !current || !next || mismatch || tooShort}>
+            {busy ? 'Changing…' : 'Change password'}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

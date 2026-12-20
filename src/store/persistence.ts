@@ -1,6 +1,7 @@
 import type { LoanReading } from '../model/studentLoan';
 import type { BudgetData } from '../model/types';
 import { validateBudget } from '../model/validate';
+import { api, Unauthorized } from './auth';
 
 export interface Stored {
   version: number;
@@ -15,7 +16,7 @@ export class SaveConflict extends Error {
 }
 
 export async function fetchBudget(): Promise<Stored> {
-  const res = await fetch('/api/budget');
+  const res = await api('/api/budget');
   if (!res.ok) throw new Error(`Loading failed (${res.status})`);
   return res.json();
 }
@@ -25,7 +26,7 @@ export class SaveRejected extends Error {}
 
 /** Saves the whole budget and returns the new version. Throws SaveConflict on 409 and SaveRejected on other 4xx. */
 export async function putBudget(data: BudgetData, baseVersion: number): Promise<number> {
-  const res = await fetch('/api/budget', {
+  const res = await api('/api/budget', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ baseVersion, data }),
@@ -68,13 +69,13 @@ export interface Prefs {
 }
 
 export async function fetchPrefs(): Promise<Prefs> {
-  const res = await fetch('/api/prefs');
+  const res = await api('/api/prefs');
   if (!res.ok) throw new Error(`Loading preferences failed (${res.status})`);
   return res.json();
 }
 
 export async function savePrefs(patch: Prefs): Promise<void> {
-  await fetch('/api/prefs', {
+  await api('/api/prefs', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
@@ -105,12 +106,13 @@ export class StudentLoanError extends Error {
 async function studentLoanRequest(method: string, url: string, body?: unknown): Promise<StudentLoanState> {
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await api(url, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Unauthorized) throw err;
     throw new StudentLoanError('Couldn’t reach the budget server. Check it’s running and try again.');
   }
   const json = await res.json().catch(() => ({}));

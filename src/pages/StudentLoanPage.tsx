@@ -21,6 +21,7 @@ import {
   studentLoanLogin,
   type StudentLoanState,
 } from '../store/persistence';
+import { useAuthStore } from '../store/auth';
 import { useAppStore } from '../store/useAppStore';
 import { useBudgetStore, useData } from '../store/useBudgetStore';
 
@@ -340,9 +341,11 @@ export function StudentLoanPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const money = (p: number | null) => (p === null ? '–' : formatMoney(p, currency, true));
 
+  // Loads again after logging back in, if the session had lapsed.
+  const locked = useAuthStore((s) => s.locked);
   useEffect(() => {
-    fetchStudentLoanState().then(setState, (err: Error) => setLoadError(err.message));
-  }, []);
+    if (!locked) fetchStudentLoanState().then(setState, (err: Error) => setLoadError(err.message));
+  }, [locked]);
 
   const run = async (action: () => Promise<StudentLoanState>, success?: (s: StudentLoanState) => string) => {
     setBusy(true);

@@ -8,6 +8,7 @@
     "start": "vite build && tsx server/index.ts --serve-built",
     "build": "tsc -b && vite build",
     "server": "tsx server/index.ts",
+    "set-password": "tsx server/index.ts set-password",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },

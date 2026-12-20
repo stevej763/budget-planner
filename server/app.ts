@@ -2,6 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { existsSync } from 'node:fs';
 import { validateBudget } from '../src/model/validate';
+import { authRoutes } from './auth';
 import { dailySnapshot, loadBudget, loadPrefs, saveBudget, savePrefs, VersionConflict, type Db } from './db';
 import type { ClientOptions } from './studentLoan/client';
 import { studentLoanRoutes } from './studentLoan/routes';
@@ -17,12 +18,28 @@ export interface AppOptions {
   logger?: boolean;
   /** Where the Student Finance client sends its requests; tests point it at studentLoan/fake.ts. */
   slc?: ClientOptions;
+  /**
+   * Believe X-Forwarded-For/-Proto/-Host from a reverse proxy: `true`, a number of hops, or addresses
+   * (see Fastify's trustProxy). Leave unset when nothing sits in front of the server.
+   */
+  trustProxy?: boolean | number | string;
+  /** Extra origins allowed to send changes; see auth.ts. */
+  allowedOrigins?: string[];
+  /** Clock for session expiry and login limits; tests replace it. */
+  now?: () => number;
 }
 
-export function buildApp({ db, dbPath, snapshotDir, staticDir, logger = false, slc }: AppOptions) {
-  const app = Fastify({ logger, bodyLimit: 10 * 1024 * 1024 });
+export function buildApp({ db, dbPath, snapshotDir, staticDir, logger = false, slc, trustProxy = false, allowedOrigins, now }: AppOptions) {
+  const app = Fastify({ logger, bodyLimit: 10 * 1024 * 1024, trustProxy });
 
-  app.get('/api/health', async () => ({ ok: true, dbPath: dbPath ?? null, snapshotDir: snapshotDir ?? null }));
+  // Registered first: its hook guards every /api route below.
+  authRoutes(app, db, { allowedOrigins, now });
+
+  // Public, for Docker's health check, so it says nothing else.
+  app.get('/api/health', { config: { public: true } }, async () => ({ ok: true }));
+
+  /** Where the data lives, shown in Settings. */
+  app.get('/api/info', async () => ({ dbPath: dbPath ?? null, snapshotDir: snapshotDir ?? null }));
 
   app.get('/api/budget', async () => loadBudget(db));
 
