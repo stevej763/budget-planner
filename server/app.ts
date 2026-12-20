@@ -22,11 +22,9 @@ export interface AppOptions {
   slc?: ClientOptions;
   /**
    * Believe X-Forwarded-For/-Proto/-Host from a reverse proxy: `true`, a number of hops, or addresses
-   * (see Fastify's trustProxy). index.ts trusts private network addresses unless TRUST_PROXY says otherwise.
+   * (see Fastify's trustProxy). index.ts trusts private network addresses.
    */
   trustProxy?: boolean | number | string;
-  /** Extra origins allowed to send changes; see auth.ts. */
-  allowedOrigins?: string[];
   /** Clock for session expiry and login limits; tests replace it. */
   now?: () => number;
 }
@@ -48,7 +46,7 @@ export const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-export function buildApp({ db, auth, dbPath, snapshotDir, staticDir, logger = false, slc, trustProxy = false, allowedOrigins, now }: AppOptions) {
+export function buildApp({ db, auth, dbPath, snapshotDir, staticDir, logger = false, slc, trustProxy = false, now }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 10 * 1024 * 1024, trustProxy });
 
   app.addHook('onSend', async (_req, reply) => {
@@ -59,7 +57,7 @@ export function buildApp({ db, auth, dbPath, snapshotDir, staticDir, logger = fa
   });
 
   // Registered first: its hook guards every /api route below.
-  authRoutes(app, db, auth, { allowedOrigins, now });
+  authRoutes(app, db, auth, { now });
 
   // Public, for Docker's health check, so it says nothing else.
   app.get('/api/health', { config: { public: true } }, async () => ({ ok: true }));

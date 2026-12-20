@@ -21,7 +21,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/build ./build
+COPY docker-entrypoint.sh /usr/local/bin/
 RUN mkdir -p /data && chown node:node /data
-USER node
 EXPOSE 5318
+# The entrypoint fixes /data's ownership if needed, then runs the app as the `node` user.
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "build/server.js", "--serve-built"]

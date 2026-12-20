@@ -178,7 +178,7 @@ function readCookie(req: FastifyRequest, name: string): string | null {
 
 function setSessionCookie(req: FastifyRequest, reply: FastifyReply, token: string, maxAgeSeconds: number) {
   const attrs = [`${SESSION_COOKIE}=${token}`, 'Path=/', `Max-Age=${maxAgeSeconds}`, 'HttpOnly', 'SameSite=Strict'];
-  // Behind a reverse proxy this relies on trusting it (TRUST_PROXY), so the server believes X-Forwarded-Proto.
+  // Behind a reverse proxy this relies on trusting it (index.ts trusts private networks), so the server believes X-Forwarded-Proto.
   if (req.protocol === 'https') attrs.push('Secure');
   reply.header('Set-Cookie', attrs.join('; '));
 }
@@ -197,8 +197,6 @@ declare module 'fastify' {
 }
 
 export interface AuthOptions {
-  /** Extra origins (`https://budget.example`) allowed to send changes, for a proxy that doesn't pass on `Host`. */
-  allowedOrigins?: string[];
   now?: () => number;
 }
 
@@ -211,7 +209,7 @@ export interface Me {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function authRoutes(app: FastifyInstance, db: Db, config: AuthConfig, { allowedOrigins = [], now = Date.now }: AuthOptions = {}) {
+export function authRoutes(app: FastifyInstance, db: Db, config: AuthConfig, { now = Date.now }: AuthOptions = {}) {
   const problem = authConfigProblem(config.username, config.defaultPassword);
   if (problem) throw new Error(problem);
   const sessionMs = config.sessionMs ?? DEFAULT_SESSION_MS;
@@ -240,7 +238,6 @@ export function authRoutes(app: FastifyInstance, db: Db, config: AuthConfig, { a
     if (site && site !== 'same-origin' && site !== 'none') return false;
     const origin = req.headers.origin;
     if (!origin) return true; // not sent by browsers for same-origin GETs, nor by tools like curl
-    if (allowedOrigins.includes(origin)) return true;
     try {
       return new URL(origin).host === req.host;
     } catch {

@@ -242,18 +242,6 @@ describe('signing in', () => {
     expect((await save({ origin: 'https://budget.lan', 'sec-fetch-site': 'same-origin' })).statusCode).toBe(200);
     expect((await save({})).statusCode).toBe(200);
   });
-
-  it('accepts origins listed in allowedOrigins', async () => {
-    const { db, app } = setup({ allowedOrigins: ['https://budget.example'] });
-    await loggedIn(app, db);
-    const res = await app.inject({
-      method: 'PATCH',
-      url: '/api/prefs',
-      payload: { tutorialDone: true },
-      headers: { host: '127.0.0.1:5318', origin: 'https://budget.example' },
-    });
-    expect(res.statusCode).toBe(200);
-  });
 });
 
 describe('changing the password', () => {

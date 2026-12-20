@@ -10,7 +10,7 @@ npm test           # Vitest: src/**/*.test.ts and server/**/*.test.ts
 npx tsc -b         # type-check (strict, noUnusedLocals/Parameters)
 npm start          # vite build, then the server serves dist/ on :5318
 npm run reset-password         # forget the stored password so APP_DEFAULT_PASSWORD signs in again
-docker compose up -d --build   # container, configured by .env (see .env.example); default http://localhost, data in ~/Budget/Data
+docker compose up -d --build   # container, configured by .env (see .env.example); port 80 on the LAN, data in ./data
 ```
 
 The server needs `APP_USERNAME` and `APP_DEFAULT_PASSWORD` or it won't start. `npm run dev`, `npm start` and `npm run reset-password` read them from `.env` if there is one (`tsx --env-file-if-exists`).
@@ -20,7 +20,7 @@ Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -
 ## Safety rules learned the hard way
 
 - **Test on a throwaway server by default.** Start your own server on port 5399 with an in-memory database (see "Browser testing"), test against it, then stop it. Only use `npm run dev` if the user asks.
-- **Never test with Docker Compose.** The Docker container (`docker compose`, http://localhost, or on the user's home server) is the user's live copy of the app, with their real data in `~/Budget/Data` (or the server's `BUDGET_DATA_DIR`). Don't test against it, and don't run `docker compose up`, `down` or `build`, or rebuild the image, as part of testing.
+- **Never test with Docker Compose.** The Docker container (`docker compose`, http://localhost, or on the user's home server) is the user's live copy of the app, with their real data in the project's `data/` folder (mounted at `/data`). Don't test against it, and don't run `docker compose up`, `down` or `build`, or rebuild the image, as part of testing.
 - **Never test against the user's running app or real database.** The user often has `npm run dev` running on :5173/:5318, which uses `data/budget.db`. An earlier session ran browser tests against it and wrote test data into their budget. Before any browser test:
   1. Check the ports with `lsof -nP -iTCP:5173 -iTCP:5318 -iTCP:5399 -sTCP:LISTEN`.
   2. Run your own throwaway server instead (see "Browser testing").
@@ -29,13 +29,13 @@ Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -
 - **Don't commit or push** unless the user asks.
 - **No native npm dependencies.** npm on this machine blocks install scripts, so packages like `better-sqlite3` won't build. That's why the server uses `node:sqlite`.
 - **Never send requests to the real Student Finance site** in tests or browser checks. Use `fakeSlc()` from `server/studentLoan/fake.ts`. The password and secret answer are only ever held in memory (in `studentLoanRoutes`); keep them out of the db, logs, responses and error messages.
-- **Everything is behind the sign-in.** The app may be published on the user's home network (behind their HTTPS reverse proxy). The sign-in deliberately works like the user's Folio app (`~/dev/finance/folio`, Spring Security): keep them alike. So:
+- **Everything is behind the sign-in.** Docker Compose publishes the app on the user's home network (deliberately simple: no proxy needed). The sign-in deliberately works like the user's Folio app (`~/dev/finance/folio`, Spring Security): keep them alike. So:
   - Every `/api` route needs a session unless it's marked `config: { public: true }`. Only health, `me`, login and logout are public; don't add more without a good reason.
   - A session signed in with the default password gets 403 everywhere except routes marked `beforePasswordSet` (only choosing a password). `auth.test.ts` checks every registered route for both.
   - The password can only be chosen with the current one, or with `APP_DEFAULT_PASSWORD` while none is stored. Never add another way to set it from the browser.
   - Store only hashes: scrypt for the password, SHA-256 for session tokens. Never log, return or store either in plain text.
   - Requests that change things must pass the same-origin check in `auth.ts`. Use JSON bodies.
-  - Defaults stay safe: the server binds `HOST` (default `127.0.0.1`), and `docker-compose.yml` publishes on `127.0.0.1` unless `BUDGET_BIND` says otherwise.
+  - Outside Docker the server binds `HOST` (default `127.0.0.1`). `docker-compose.yml` publishes on every interface (`BUDGET_PORT`, default 80) on purpose, so the user can reach it from the LAN: don't put network-access knobs back.
 
 ## Architecture
 
@@ -65,7 +65,7 @@ src/components/  grid/BudgetGrid.tsx (the spreadsheet), ui.tsx (MoneyInput, Mont
 src/pages/       one component per route (#/budget, #/recurring, #/salary, #/student-loan, #/goals, #/summary, #/settings)
 server/
   db.ts          node:sqlite schema migrations, loadBudget/saveBudget, prefs, sessions, daily snapshots
-  app.ts         buildApp(): Fastify routes (testable with inject); trustProxy, allowedOrigins
+  app.ts         buildApp(): Fastify routes (testable with inject); trustProxy
   auth.ts        sign-in (like Folio's): default password, then a chosen one (scrypt); session cookies;
                  the /api guard and same-origin check; wrong-password lockout
   testing.ts     test helpers: TEST_AUTH, signIn(), loggedIn(app, db) makes app.inject send a session cookie
@@ -79,7 +79,7 @@ server/
     fake.ts      replays the live sign-in on .test hosts for tests and browser checks: buildApp({ slc: fakeSlc() })
     fixtures/    the real login and balance page markup, with made-up details
   index.ts       entry point (env: APP_USERNAME, APP_DEFAULT_PASSWORD, SESSION_TIMEOUT, BUDGET_DB_PATH, PORT,
-                 HOST, TRUST_PROXY, BUDGET_ALLOWED_ORIGINS; --serve-built) and the `reset-password` command
+                 HOST; --serve-built; trusts proxies on private networks) and the `reset-password` command
 ```
 
 ### Data flow
