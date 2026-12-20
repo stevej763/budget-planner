@@ -8,3 +8,4 @@ data
 tsconfig.tsbuildinfo
 Dockerfile
 docker-compose.yml
+.env

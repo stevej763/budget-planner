@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LoginScreen } from './components/LoginScreen';
 import { Tour } from './components/Tour';
 import { BudgetPage } from './pages/BudgetPage';
 import { GoalsPage } from './pages/GoalsPage';
@@ -7,6 +8,7 @@ import { SalaryPage } from './pages/SalaryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StudentLoanPage } from './pages/StudentLoanPage';
 import { SummaryPage } from './pages/SummaryPage';
+import { useAuthStore } from './store/auth';
 import { SAVE_LABELS, useAppStore } from './store/useAppStore';
 import { useBudgetStore } from './store/useBudgetStore';
 
@@ -41,6 +43,7 @@ export function App() {
   const { undo, redo, past, future } = useBudgetStore();
   const { saveStatus, toast, tourOpen, startTour } = useAppStore();
   const current = ROUTES.find((r) => r.path === route) ?? ROUTES[0];
+  const locked = useAuthStore((s) => s.locked);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,7 +89,7 @@ export function App() {
           </button>
           {/* Only speaks up when saving is failing; otherwise saving happens quietly. */}
           <span className="save-status" data-status={saveStatus} role="status">
-            {saveStatus === 'offline' || saveStatus === 'error' ? SAVE_LABELS[saveStatus] : ''}
+            {saveStatus === 'offline' || saveStatus === 'error' || saveStatus === 'locked' ? SAVE_LABELS[saveStatus] : ''}
           </span>
           <a
             href="#/settings"
@@ -107,6 +110,8 @@ export function App() {
         <current.Page />
       </main>
       {tourOpen && <Tour />}
+      {/* The session lapsed: log in again over the page, keeping any unsaved changes. */}
+      {locked && <LoginScreen overlay />}
       {toast && (
         <div className="toast" role="status">
           {toast}

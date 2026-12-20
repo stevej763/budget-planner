@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { currentMonth, type Month } from '../model/months';
 import { savePrefs } from './persistence';
 
-export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error';
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error' | 'locked';
 
 export const SAVE_LABELS: Record<SaveStatus, string> = {
   saved: 'Saved',
   saving: 'Saving…',
   offline: 'Can’t reach the server, retrying',
   error: 'Couldn’t save, retrying',
+  locked: 'Log in to save your changes',
 };
 
 interface AppState {

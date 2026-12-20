@@ -1,8 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { LoginScreen } from './components/LoginScreen';
 import { currentMonth } from './model/months';
 import { emptyData } from './model/seed';
+import { fetchAuthStatus } from './store/auth';
 import { fetchBudget, fetchPrefs, putBudget, SaveConflict } from './store/persistence';
 import { useAppStore } from './store/useAppStore';
 import { startSaveQueue } from './store/saveQueue';
@@ -18,14 +20,30 @@ function ServerDown() {
     <div className="page page-narrow">
       <div className="empty" style={{ marginTop: 40 }}>
         <strong>Can’t reach the budget server</strong>
-        Your budget is stored by a small local server. Start it from the project folder with <code>npm run dev</code>,
-        then reload this page.
+        Your budget is stored by the Budget Planner server, which isn’t answering. Check it’s running (with Docker, or{' '}
+        <code>npm run dev</code> from the project folder), then reload this page.
       </div>
     </div>
   );
 }
 
+let started = false;
+
 async function boot() {
+  if (started) return;
+  let auth;
+  try {
+    auth = await fetchAuthStatus();
+  } catch (err) {
+    console.error(err);
+    root.render(<ServerDown />);
+    return;
+  }
+  if (!auth.authenticated) {
+    root.render(<LoginScreen passwordSet={auth.passwordSet} onLoggedIn={boot} />);
+    return;
+  }
+
   let stored;
   try {
     stored = await fetchBudget();
@@ -55,6 +73,7 @@ async function boot() {
   }
 
   useBudgetStore.getState().replaceData(data);
+  started = true;
   startSaveQueue(version);
 
   const prefs = await fetchPrefs().catch(() => ({ tutorialDone: true }));
