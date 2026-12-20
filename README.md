@@ -32,51 +32,20 @@ docker compose up -d --build   # app on http://localhost
 
 Then sign in with that username and default password, and choose your own password.
 
-- **Where it's reachable:** by default the container publishes port 80 on `127.0.0.1` only. See [Running on a home server](#running-on-a-home-server) to open it to your network.
-- **Where data lives:** by default its database and daily backups are in `~/Budget/Data`, separate from the `./data` folder that `npm run dev` uses.
+- **Where it's reachable:** port 80 on every network interface, so any device on your network can open `http://<the machine's address>`. Everyone still has to sign in. Set `BUDGET_PORT` to use another port.
+- **Where data lives:** the database and daily backups are in the project's `data` folder, the same one `npm run dev` uses, so on one machine both see the same budget. The container creates it if needed and makes sure it can write there.
 - **Settings:** come from environment variables or a `.env` file next to `docker-compose.yml`. `.env.example` lists them all. `APP_USERNAME` and `APP_DEFAULT_PASSWORD` are required: the container won't start without them.
+- **First sign-in:** sign in straight away with the default password and choose your own. Until you do, anyone on the network who knows the default password could choose it instead.
 - **Health check:** the compose file checks `/api/health` every 30 seconds. It needs no sign-in and only answers `{ "ok": true }`.
 - **Forgotten password:** `docker compose exec budget node build/server.js reset-password`, then sign in with the default password again.
 
-### Running on a home server
+### Moving it to another machine
 
-The app can run on another machine on your home network, behind a reverse proxy that provides HTTPS. Anyone who can reach it still has to sign in.
+1. Copy the project to the new machine and create `.env` there (`cp .env.example .env`). Docker builds the image for that machine's processor.
+2. On the old machine, stop the container so the database is fully written out (`docker compose stop`), then copy its `data` folder into the project folder on the new machine, e.g. `rsync -a data/ server:budget/data/`. The password you chose comes with it.
+3. Run `docker compose up -d --build` on the new machine, and `docker compose down` on the old one so there aren't two budgets.
 
-1. **Copy the project** to the server, or clone it there. Docker builds the image for the server's own processor (Intel or ARM).
-2. **Create `.env`** from the example and edit it:
-   ```sh
-   cp .env.example .env
-   ```
-   | Variable | What it does | Default |
-   |---|---|---|
-   | `APP_USERNAME` | The username you sign in with. Required. | none |
-   | `APP_DEFAULT_PASSWORD` | Gets you past the sign-in page on first start, to choose your real password. Stops working once you have. Required. | none |
-   | `SESSION_TIMEOUT` | How long a device stays signed in without being used, like `14d` or `12h`. | `14d` |
-   | `BUDGET_BIND` | Address the app is published on. `127.0.0.1` if the proxy runs on the same server, `0.0.0.0` (or the server's LAN address) if it's on another machine. | `127.0.0.1` |
-   | `BUDGET_PORT` | Port it's published on. | `80` |
-   | `BUDGET_DATA_DIR` | Folder for the database and daily backups. | `~/Budget/Data` |
-   | `TRUST_PROXY` | Which proxies to believe about each device's real address (for the wrong-password lockout) and about HTTPS (so the session cookie is marked Secure). Set it to the proxy's address to be stricter, or `false` to trust none. | private network addresses |
-   | `BUDGET_ALLOWED_ORIGINS` | Only needed if the proxy doesn't pass on the `Host` header: the address you open the app at, e.g. `https://budget.home.lan`. | not set |
-3. **Move your data across** (optional). On the laptop, stop the container first so the database is fully written out, then copy the whole folder:
-   ```sh
-   docker compose stop                                  # on the laptop
-   rsync -a ~/Budget/Data/ server:/srv/budget/data/     # to wherever BUDGET_DATA_DIR points
-   ```
-   Make sure the container can write to it: it runs as the `node` user (uid 1000), e.g. `sudo chown -R 1000:1000 /srv/budget/data`.
-4. **Start it** on the server, then open it and sign in straight away with `APP_USERNAME` and `APP_DEFAULT_PASSWORD` to choose your real password:
-   ```sh
-   docker compose up -d --build
-   ```
-   Until you do, anyone who knows the default password could choose it instead. If you moved your data across, the password you already chose came with it.
-5. **Point the reverse proxy** at `http://<BUDGET_BIND>:<BUDGET_PORT>` and give it your certificate.
-   - It should pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`. Caddy does by default. For nginx, add `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
-   - If the app is published on `0.0.0.0`, devices could skip the proxy and use plain HTTP, and send their own `X-Forwarded-*` headers. Prefer `127.0.0.1` with the proxy on the same server, or let only the proxy reach the port, e.g. with ufw:
-     ```sh
-     sudo ufw allow from <proxy-LAN-IP> to any port 8080 proto tcp
-     sudo ufw deny 8080/tcp
-     ```
-     Docker publishes ports through its own iptables rules, which can bypass ufw. If the deny has no effect, add the rule to the `DOCKER-USER` chain instead, or firewall on your router.
-6. **Stop the laptop copy** for good with `docker compose down`, so there aren't two budgets.
+If you'd like HTTPS, put any reverse proxy in front of it. A proxy on your local network is believed about the client's address and HTTPS, so the session cookie is marked Secure.
 
 ## What it does
 
@@ -158,7 +127,7 @@ It works the same way as the Folio app's sign-in.
 - **Saving:** changes save automatically. The top bar only shows a message if saving fails ("Can't reach the server, retrying").
 - **Inspecting it:** the database uses ordinary tables you can query with any SQLite tool, for example:
   `sqlite3 data/budget.db "select name, kind from categories"`.
-- **Access:** all budget data needs a sign-in. The server listens on `127.0.0.1` unless `HOST` says otherwise (the Docker image listens inside the container and `BUDGET_BIND` decides where it's published). Keep it on your home network behind HTTPS; it isn't hardened for the open internet.
+- **Access:** all budget data needs a sign-in. `npm run dev` and `npm start` listen on `127.0.0.1` unless `HOST` says otherwise; Docker publishes it to your network. Keep it on your home network; it isn't meant for the open internet.
 - **What's stored for sign-ins:** only a scrypt hash of the password and SHA-256 hashes of session tokens, in the `meta` and `sessions` tables.
 
 ## Tech

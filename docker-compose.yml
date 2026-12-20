@@ -1,6 +1,6 @@
 # Settings come from environment variables, or a .env file next to this one (see .env.example).
-# APP_USERNAME and APP_DEFAULT_PASSWORD are required. Otherwise the defaults run it on http://localhost
-# only, with data in ~/Budget/Data.
+# APP_USERNAME and APP_DEFAULT_PASSWORD are required. By default it's on port 80 of this machine, reachable
+# from the local network (http://<this machine's address>), with data in ./data.
 services:
   budget:
     build: .
@@ -8,21 +8,17 @@ services:
     container_name: budget-planner
     restart: unless-stopped
     ports:
-      # Localhost only by default. On a home server, set BUDGET_BIND (see README, "Running on a home server").
-      - "${BUDGET_BIND:-127.0.0.1}:${BUDGET_PORT:-80}:5318"
+      # Every network interface, so other devices on the network can open it.
+      - "${BUDGET_PORT:-80}:5318"
     environment:
       # The sign-in. The default password only works until you choose your own on first sign-in.
       APP_USERNAME: ${APP_USERNAME:?APP_USERNAME must be set in .env}
       APP_DEFAULT_PASSWORD: ${APP_DEFAULT_PASSWORD:?APP_DEFAULT_PASSWORD must be set in .env}
       # How long a device stays signed in without being used.
       SESSION_TIMEOUT: ${SESSION_TIMEOUT:-14d}
-      # Which proxies to believe about the client's address and HTTPS. Empty means private network addresses.
-      TRUST_PROXY: ${TRUST_PROXY:-}
-      # Only if your proxy doesn't pass on the Host header: the address you open the app at.
-      BUDGET_ALLOWED_ORIGINS: ${BUDGET_ALLOWED_ORIGINS:-}
     volumes:
-      # Database and daily backups live outside the project folder.
-      - ${BUDGET_DATA_DIR:-~/Budget/Data}:/data
+      # Database and daily backups, in the project's data folder.
+      - ./data:/data
     stop_grace_period: 10s
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5318/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

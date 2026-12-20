@@ -9,16 +9,8 @@ const dbPath = resolve(process.env.BUDGET_DB_PATH ?? join(root, 'data', 'budget.
 const port = Number(process.env.PORT ?? 5318);
 const serveBuilt = process.argv.includes('--serve-built');
 
-/** Private network ranges: a reverse proxy elsewhere on the home network is trusted by default, as in Folio. */
+/** Private network ranges: a reverse proxy on the home network, if there is one, is believed, as in Folio. */
 const PRIVATE_NETWORKS = '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7';
-
-/** TRUST_PROXY: unset for private network addresses, "false" for none, "true", a number of hops, or addresses. */
-function trustProxy(value = ''): boolean | number | string {
-  if (value === '') return PRIVATE_NETWORKS;
-  if (value === 'false') return false;
-  if (value === 'true') return true;
-  return /^\d+$/.test(value) ? Number(value) : value;
-}
 
 function fail(message: string): never {
   console.error(message);
@@ -58,8 +50,7 @@ const app = buildApp({
   snapshotDir: join(dirname(dbPath), 'backups'),
   staticDir: serveBuilt ? join(root, 'dist') : undefined,
   logger: true,
-  trustProxy: trustProxy(process.env.TRUST_PROXY),
-  allowedOrigins: (process.env.BUDGET_ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+  trustProxy: PRIVATE_NETWORKS,
 });
 
 const shutdown = async () => {
