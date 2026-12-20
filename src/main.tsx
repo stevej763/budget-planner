@@ -1,14 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { LoginScreen } from './components/LoginScreen';
+import { ChoosePasswordScreen, SignInScreen } from './components/SignInScreen';
 import { currentMonth } from './model/months';
 import { emptyData } from './model/seed';
-import { fetchAuthStatus } from './store/auth';
+import { fetchMe } from './store/auth';
 import { fetchBudget, fetchPrefs, putBudget, SaveConflict } from './store/persistence';
 import { useAppStore } from './store/useAppStore';
 import { startSaveQueue } from './store/saveQueue';
 import { useBudgetStore } from './store/useBudgetStore';
+import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/grid.css';
@@ -31,16 +32,20 @@ let started = false;
 
 async function boot() {
   if (started) return;
-  let auth;
+  let me;
   try {
-    auth = await fetchAuthStatus();
+    me = await fetchMe();
   } catch (err) {
     console.error(err);
     root.render(<ServerDown />);
     return;
   }
-  if (!auth.authenticated) {
-    root.render(<LoginScreen passwordSet={auth.passwordSet} onLoggedIn={boot} />);
+  if (!me) {
+    root.render(<SignInScreen onSignedIn={boot} />);
+    return;
+  }
+  if (me.passwordChangeRequired) {
+    root.render(<ChoosePasswordScreen onDone={boot} />);
     return;
   }
 

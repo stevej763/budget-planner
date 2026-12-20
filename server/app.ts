@@ -2,13 +2,15 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { existsSync } from 'node:fs';
 import { validateBudget } from '../src/model/validate';
-import { authRoutes } from './auth';
+import { authRoutes, type AuthConfig } from './auth';
 import { dailySnapshot, loadBudget, loadPrefs, saveBudget, savePrefs, VersionConflict, type Db } from './db';
 import type { ClientOptions } from './studentLoan/client';
 import { studentLoanRoutes } from './studentLoan/routes';
 
 export interface AppOptions {
   db: Db;
+  /** The login: APP_USERNAME, APP_DEFAULT_PASSWORD and SESSION_TIMEOUT. */
+  auth: AuthConfig;
   /** Shown in Settings so you know where the data lives. */
   dbPath?: string;
   /** Where daily snapshots go; omit to disable. */
@@ -20,7 +22,7 @@ export interface AppOptions {
   slc?: ClientOptions;
   /**
    * Believe X-Forwarded-For/-Proto/-Host from a reverse proxy: `true`, a number of hops, or addresses
-   * (see Fastify's trustProxy). Leave unset when nothing sits in front of the server.
+   * (see Fastify's trustProxy). index.ts trusts private network addresses unless TRUST_PROXY says otherwise.
    */
   trustProxy?: boolean | number | string;
   /** Extra origins allowed to send changes; see auth.ts. */
@@ -29,11 +31,35 @@ export interface AppOptions {
   now?: () => number;
 }
 
-export function buildApp({ db, dbPath, snapshotDir, staticDir, logger = false, slc, trustProxy = false, allowedOrigins, now }: AppOptions) {
+/**
+ * Scripts, styles, fonts and API calls come only from this app. No plugins, framing, or forms posting elsewhere.
+ * (React's `style` props are set through the DOM, which a CSP doesn't restrict.)
+ */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+export function buildApp({ db, auth, dbPath, snapshotDir, staticDir, logger = false, slc, trustProxy = false, allowedOrigins, now }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 10 * 1024 * 1024, trustProxy });
 
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'same-origin');
+  });
+
   // Registered first: its hook guards every /api route below.
-  authRoutes(app, db, { allowedOrigins, now });
+  authRoutes(app, db, auth, { allowedOrigins, now });
 
   // Public, for Docker's health check, so it says nothing else.
   app.get('/api/health', { config: { public: true } }, async () => ({ ok: true }));

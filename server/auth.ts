@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type Scry
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   addSession,
+  clearPasswordHash,
   deleteExpiredSessions,
   deleteOtherSessions,
   deleteSession,
@@ -13,12 +14,16 @@ import {
 } from './db';
 
 /**
- * Login for the whole app: one password, no usernames.
+ * Single-user login, always on. It works like the Folio app's:
  *
- * - The password is stored only as a scrypt hash (`meta.passwordHash`). It is set from the command line
- *   (`set-password`, see index.ts) or changed in Settings, never by a first visitor.
- * - Logging in issues a random session token in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS).
- *   Only its SHA-256 is stored, in `sessions`. Sessions last SESSION_DAYS and are extended as they're used.
+ * - The username and a default password come from the environment (APP_USERNAME, APP_DEFAULT_PASSWORD), and
+ *   the server won't start without them.
+ * - While no password is stored (first start, or after `reset-password`), the default password signs in to a
+ *   session that may only choose a real password. Every other /api route answers 403 until it does. Once a
+ *   password is stored, only it signs in.
+ * - The password is stored only as a scrypt hash (`meta.passwordHash`). Changing it ends every other session.
+ * - Signing in issues a random session token in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS).
+ *   Only its SHA-256 is stored, in `sessions`. Sessions end after `sessionMs` without use.
  * - Every /api route needs a session unless it is marked `config: { public: true }`.
  * - Requests that change something must come from this app's own pages: a cross-site `Origin` or
  *   `Sec-Fetch-Site` is refused.
@@ -26,12 +31,37 @@ import {
  */
 
 export const SESSION_COOKIE = 'budget_session';
-export const SESSION_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_SESSION_MS = 14 * DAY_MS;
 /** A session's expiry is pushed back at most this often, so ordinary requests don't all write to the database. */
 const TOUCH_EVERY_MS = 60 * 60 * 1000;
 export const MIN_PASSWORD_LENGTH = 10;
-const MAX_PASSWORD_LENGTH = 1024;
+const MAX_FIELD_LENGTH = 1024;
+
+export interface AuthConfig {
+  /** APP_USERNAME: the one account's username. */
+  username: string;
+  /** APP_DEFAULT_PASSWORD: signs in only while no password is stored, and only to choose one. */
+  defaultPassword: string;
+  /** How long a session lasts without being used (SESSION_TIMEOUT). */
+  sessionMs?: number;
+}
+
+/** Why the login settings can't be used, or null if they're fine. The server refuses to start otherwise. */
+export function authConfigProblem(username: string | undefined, defaultPassword: string | undefined): string | null {
+  if (!username?.trim()) return 'APP_USERNAME is not set. Set it in .env: it is the username you sign in with.';
+  if (!defaultPassword?.trim()) {
+    return 'APP_DEFAULT_PASSWORD is not set. Set it in .env: on first start it gets you past the login screen so you can choose your real password.';
+  }
+  return null;
+}
+
+/** SESSION_TIMEOUT: a number with d, h or m, like "14d". */
+export function parseDuration(value: string): number | null {
+  const m = /^(\d+)([dhm])$/.exec(value.trim());
+  if (!m || Number(m[1]) === 0) return null;
+  return Number(m[1]) * { d: DAY_MS, h: 60 * 60 * 1000, m: 60 * 1000 }[m[2] as 'd' | 'h' | 'm'];
+}
 
 // ---- Password hashing ----
 
@@ -63,20 +93,30 @@ export async function verifyPassword(password: string, encoded: string): Promise
   return timingSafeEqual(key, expected);
 }
 
+/** Compares without leaking where two strings differ. */
+function sameText(a: string, b: string) {
+  const ha = createHash('sha256').update(a).digest();
+  const hb = createHash('sha256').update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
 /** Why a new password can't be used, or null if it's fine. */
-export function passwordProblem(password: unknown): string | null {
+export function newPasswordProblem(password: unknown, config: AuthConfig): string | null {
   if (typeof password !== 'string' || [...password].length < MIN_PASSWORD_LENGTH) {
-    return `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
+    return `The new password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
   }
-  if (password.length > MAX_PASSWORD_LENGTH) return 'That password is too long.';
+  if (password.length > MAX_FIELD_LENGTH) return 'The new password is too long.';
+  if (password === config.defaultPassword) return 'The new password can’t be the default password.';
+  if (password.toLowerCase().includes(config.username.toLowerCase())) return 'The new password can’t contain the username.';
   return null;
 }
 
-/** Sets the app password and ends every session, so anyone logged in with the old one has to log in again. */
-export async function setPassword(db: Db, password: string) {
-  const problem = passwordProblem(password);
-  if (problem) throw new Error(problem);
-  setPasswordHash(db, await hashPassword(password));
+/**
+ * `reset-password`: forgets the stored password and ends every session, so the default password signs in again
+ * to choose a new one. For when the password is forgotten.
+ */
+export function resetPassword(db: Db) {
+  clearPasswordHash(db);
   deleteOtherSessions(db);
 }
 
@@ -138,7 +178,7 @@ function readCookie(req: FastifyRequest, name: string): string | null {
 
 function setSessionCookie(req: FastifyRequest, reply: FastifyReply, token: string, maxAgeSeconds: number) {
   const attrs = [`${SESSION_COOKIE}=${token}`, 'Path=/', `Max-Age=${maxAgeSeconds}`, 'HttpOnly', 'SameSite=Strict'];
-  // Behind a reverse proxy this needs TRUST_PROXY, so the server believes X-Forwarded-Proto.
+  // Behind a reverse proxy this relies on trusting it (TRUST_PROXY), so the server believes X-Forwarded-Proto.
   if (req.protocol === 'https') attrs.push('Secure');
   reply.header('Set-Cookie', attrs.join('; '));
 }
@@ -149,8 +189,10 @@ declare module 'fastify' {
     sessionHash: string | null;
   }
   interface FastifyContextConfig {
-    /** Reachable without logging in. */
+    /** Reachable without signing in. */
     public?: boolean;
+    /** Reachable by a session signed in with the default password, which may only choose a real one. */
+    beforePasswordSet?: boolean;
   }
 }
 
@@ -160,11 +202,22 @@ export interface AuthOptions {
   now?: () => number;
 }
 
+/** What /api/auth/me and sign-in answer. */
+export interface Me {
+  username: string;
+  /** Signed in with the default password: a real one must be chosen before anything else. */
+  passwordChangeRequired: boolean;
+}
+
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function authRoutes(app: FastifyInstance, db: Db, { allowedOrigins = [], now = Date.now }: AuthOptions = {}) {
+export function authRoutes(app: FastifyInstance, db: Db, config: AuthConfig, { allowedOrigins = [], now = Date.now }: AuthOptions = {}) {
+  const problem = authConfigProblem(config.username, config.defaultPassword);
+  if (problem) throw new Error(problem);
+  const sessionMs = config.sessionMs ?? DEFAULT_SESSION_MS;
   const limiter = new LoginLimiter(now);
   const iso = (ms: number) => new Date(ms).toISOString();
+  const me = (): Me => ({ username: config.username, passwordChangeRequired: getPasswordHash(db) === null });
 
   /** The session this request carries, extended if it's due, or null. */
   const currentSession = (req: FastifyRequest): string | null => {
@@ -178,7 +231,7 @@ export function authRoutes(app: FastifyInstance, db: Db, { allowedOrigins = [], 
       deleteSession(db, tokenHash);
       return null;
     }
-    if (t - Date.parse(session.lastSeen) >= TOUCH_EVERY_MS) touchSession(db, tokenHash, iso(t), iso(t + SESSION_DAYS * DAY_MS));
+    if (t - Date.parse(session.lastSeen) >= TOUCH_EVERY_MS) touchSession(db, tokenHash, iso(t), iso(t + sessionMs));
     return tokenHash;
   };
 
@@ -204,8 +257,11 @@ export function authRoutes(app: FastifyInstance, db: Db, { allowedOrigins = [], 
       return reply.code(403).send({ error: 'This request came from another site, so it was refused.' });
     }
     req.sessionHash = currentSession(req);
-    if (!req.sessionHash && !req.routeOptions.config.public) {
-      return reply.code(401).send({ error: 'Log in to continue.' });
+    const { config: routeConfig } = req.routeOptions;
+    if (routeConfig.public) return;
+    if (!req.sessionHash) return reply.code(401).send({ error: 'Sign in to continue.' });
+    if (getPasswordHash(db) === null && !routeConfig.beforePasswordSet) {
+      return reply.code(403).send({ error: 'Choose your password first.' });
     }
   });
 
@@ -213,65 +269,68 @@ export function authRoutes(app: FastifyInstance, db: Db, { allowedOrigins = [], 
     const t = now();
     deleteExpiredSessions(db, iso(t));
     const token = randomBytes(32).toString('base64url');
-    addSession(db, { tokenHash: hashToken(token), createdAt: iso(t), lastSeen: iso(t), expiresAt: iso(t + SESSION_DAYS * DAY_MS) });
-    setSessionCookie(req, reply, token, (SESSION_DAYS * DAY_MS) / 1000);
-    return hashToken(token);
+    addSession(db, { tokenHash: hashToken(token), createdAt: iso(t), lastSeen: iso(t), expiresAt: iso(t + sessionMs) });
+    setSessionCookie(req, reply, token, Math.floor(sessionMs / 1000));
   };
 
-  /**
-   * Checks a password against the stored one, counting wrong guesses. Sends the error reply and returns false if not.
-   * `wrongCode` is 401 for logging in, but 403 when changing the password: the client reads 401 as "logged out".
-   */
-  const checkPassword = async (req: FastifyRequest, reply: FastifyReply, password: unknown, wrongCode: number): Promise<boolean> => {
+  /** Refuses with 429 while this address (or everyone) has had too many wrong passwords. */
+  const lockedOut = (req: FastifyRequest, reply: FastifyReply): boolean => {
     const wait = limiter.waitFor(req.ip);
-    if (wait > 0) {
-      const minutes = Math.ceil(wait / 60_000);
-      reply.code(429).header('Retry-After', Math.ceil(wait / 1000));
-      reply.send({ error: `Too many wrong passwords. Wait ${minutes} minute${minutes === 1 ? '' : 's'} and try again.` });
-      return false;
-    }
-    const stored = getPasswordHash(db);
-    if (!stored) {
-      reply.code(409).send({ error: 'No password has been set yet. Set one on the server with the set-password command, then try again.' });
-      return false;
-    }
-    if (typeof password !== 'string' || password.length > MAX_PASSWORD_LENGTH || !(await verifyPassword(password, stored))) {
-      limiter.fail(req.ip);
-      req.log.warn('Wrong password');
-      reply.code(wrongCode).send({ error: 'That password isn’t right. Try again.' });
-      return false;
-    }
-    limiter.succeed(req.ip);
+    if (wait <= 0) return false;
+    const minutes = Math.ceil(wait / 60_000);
+    reply.code(429).header('Retry-After', Math.ceil(wait / 1000));
+    reply.send({ error: `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
     return true;
   };
 
-  app.get('/api/auth/status', { config: { public: true } }, async (req) => ({
-    authenticated: req.sessionHash !== null,
-    passwordSet: getPasswordHash(db) !== null,
-  }));
+  /** The stored password, or the default while none is stored. */
+  const passwordMatches = async (password: unknown): Promise<boolean> => {
+    if (typeof password !== 'string' || password.length > MAX_FIELD_LENGTH) return false;
+    const stored = getPasswordHash(db);
+    return stored ? verifyPassword(password, stored) : sameText(password, config.defaultPassword);
+  };
+
+  /** Who is signed in, and whether they must replace the default password; 401 without a session. */
+  app.get('/api/auth/me', { config: { public: true } }, async (req, reply) =>
+    req.sessionHash ? me() : reply.code(401).send({ error: 'Sign in to continue.' }),
+  );
 
   app.post('/api/auth/login', { config: { public: true } }, async (req, reply) => {
+    if (lockedOut(req, reply)) return reply;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (!(await checkPassword(req, reply, body.password, 401))) return reply;
+    const userOk = typeof body.username === 'string' && sameText(body.username, config.username);
+    // The password is checked even for a wrong username, so the answer takes as long either way.
+    const passwordOk = await passwordMatches(body.password);
+    if (!userOk || !passwordOk) {
+      limiter.fail(req.ip);
+      req.log.warn('Failed sign-in');
+      return reply.code(401).send({ error: 'Wrong username or password.' });
+    }
+    limiter.succeed(req.ip);
     if (req.sessionHash) deleteSession(db, req.sessionHash);
     startSession(req, reply);
-    return { authenticated: true, passwordSet: true };
+    return me();
   });
 
   app.post('/api/auth/logout', { config: { public: true } }, async (req, reply) => {
     if (req.sessionHash) deleteSession(db, req.sessionHash);
     setSessionCookie(req, reply, '', 0);
-    return { authenticated: false, passwordSet: getPasswordHash(db) !== null };
+    return reply.code(204).send();
   });
 
-  app.post('/api/auth/logout-others', async (req) => ({ ended: deleteOtherSessions(db, req.sessionHash) }));
-
-  app.post('/api/auth/password', async (req, reply) => {
+  /** Sets a new password. This session carries on with full access; every other session is ended. */
+  app.post('/api/auth/password', { config: { beforePasswordSet: true } }, async (req, reply) => {
+    if (lockedOut(req, reply)) return reply;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (!(await checkPassword(req, reply, body.current, 403))) return reply;
-    const problem = passwordProblem(body.next);
+    if (!(await passwordMatches(body.currentPassword))) {
+      limiter.fail(req.ip);
+      return reply.code(400).send({ error: 'Current password is wrong.' });
+    }
+    const problem = newPasswordProblem(body.newPassword, config);
     if (problem) return reply.code(400).send({ error: problem });
-    setPasswordHash(db, await hashPassword(body.next as string));
-    return { ended: deleteOtherSessions(db, req.sessionHash) };
+    setPasswordHash(db, await hashPassword(body.newPassword as string));
+    deleteOtherSessions(db, req.sessionHash);
+    req.log.info('Password changed');
+    return me();
   });
 }

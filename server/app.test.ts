@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { sampleData } from '../src/model/seed';
 import { buildApp } from './app';
 import { openDb } from './db';
-import { loggedIn } from './testing';
+import { loggedIn, TEST_AUTH } from './testing';
 
 const setup = () => {
   const db = openDb(':memory:');
-  return loggedIn(buildApp({ db }), db);
+  return loggedIn(buildApp({ auth: TEST_AUTH, db }), db);
 };
 
 describe('budget API', () => {

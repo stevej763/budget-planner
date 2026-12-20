@@ -2,42 +2,45 @@
 
 A spreadsheet-style, zero-based budget planner that runs on your own computer or home server. You give every pound of income a job each month, set up regular bills once, and see where your money and savings are heading.
 
-The budget is stored in a SQLite database file on the machine running it, behind a password. Nothing is sent anywhere else.
+The budget is stored in a SQLite database file on the machine running it, behind a sign-in. Nothing is sent anywhere else: even the font is served by the app itself.
 
 ## Getting started
 
 ```sh
 npm install
-npm run set-password   # choose the password the app asks for (at least 10 characters)
+cp .env.example .env   # then set APP_USERNAME and APP_DEFAULT_PASSWORD in it
 npm run dev            # app on http://localhost:5173, API on 127.0.0.1:5318 (both reload on changes)
 ```
 
-Open the app and log in with that password. The first time it opens, a short tour shows where everything goes. You can replay it from **?** in the top bar or from Settings.
+Open the app and sign in with that username and default password. You're taken straight to choosing your own password (see [Signing in](#signing-in)). The first time the budget opens, a short tour shows where everything goes. You can replay it from **?** in the top bar or from Settings.
 
 Other commands:
 
 ```sh
-npm start             # build once and serve everything from http://localhost:5318
-npm run set-password  # set or reset the password (logs every device out)
-npm test              # unit tests: budget maths, PAYE, ISA, store, database, login and API
-npm run build         # type-check and build the front end into dist/
+npm start               # build once and serve everything from http://localhost:5318
+npm run reset-password  # forgotten password: back to signing in with the default one
+npm test                # unit tests: budget maths, PAYE, ISA, store, database, sign-in and API
+npm run build           # type-check and build the front end into dist/
 ```
 
 ### Running in Docker
 
 ```sh
-docker compose up -d --build                                   # app on http://localhost
-docker compose exec budget node build/server.js set-password  # once, to choose the password
+cp .env.example .env           # then set APP_USERNAME and APP_DEFAULT_PASSWORD in it
+docker compose up -d --build   # app on http://localhost
 ```
+
+Then sign in with that username and default password, and choose your own password.
 
 - **Where it's reachable:** by default the container publishes port 80 on `127.0.0.1` only. See [Running on a home server](#running-on-a-home-server) to open it to your network.
 - **Where data lives:** by default its database and daily backups are in `~/Budget/Data`, separate from the `./data` folder that `npm run dev` uses.
-- **Settings:** come from environment variables or a `.env` file next to `docker-compose.yml`. `.env.example` lists them all.
-- **Health check:** the compose file checks `/api/health` every 30 seconds. It needs no login and only answers `{ "ok": true }`.
+- **Settings:** come from environment variables or a `.env` file next to `docker-compose.yml`. `.env.example` lists them all. `APP_USERNAME` and `APP_DEFAULT_PASSWORD` are required: the container won't start without them.
+- **Health check:** the compose file checks `/api/health` every 30 seconds. It needs no sign-in and only answers `{ "ok": true }`.
+- **Forgotten password:** `docker compose exec budget node build/server.js reset-password`, then sign in with the default password again.
 
 ### Running on a home server
 
-The app can run on another machine on your home network, behind a reverse proxy that provides HTTPS. Anyone who can reach it still needs the password.
+The app can run on another machine on your home network, behind a reverse proxy that provides HTTPS. Anyone who can reach it still has to sign in.
 
 1. **Copy the project** to the server, or clone it there. Docker builds the image for the server's own processor (Intel or ARM).
 2. **Create `.env`** from the example and edit it:
@@ -46,10 +49,13 @@ The app can run on another machine on your home network, behind a reverse proxy 
    ```
    | Variable | What it does | Default |
    |---|---|---|
+   | `APP_USERNAME` | The username you sign in with. Required. | none |
+   | `APP_DEFAULT_PASSWORD` | Gets you past the sign-in page on first start, to choose your real password. Stops working once you have. Required. | none |
+   | `SESSION_TIMEOUT` | How long a device stays signed in without being used, like `14d` or `12h`. | `14d` |
    | `BUDGET_BIND` | Address the app is published on. `127.0.0.1` if the proxy runs on the same server, `0.0.0.0` (or the server's LAN address) if it's on another machine. | `127.0.0.1` |
    | `BUDGET_PORT` | Port it's published on. | `80` |
    | `BUDGET_DATA_DIR` | Folder for the database and daily backups. | `~/Budget/Data` |
-   | `TRUST_PROXY` | The proxy's address (or `true`). Lets the app see each device's real address, for the wrong-password limits, and know the connection is HTTPS, so the login cookie is marked Secure. | not set |
+   | `TRUST_PROXY` | Which proxies to believe about each device's real address (for the wrong-password lockout) and about HTTPS (so the session cookie is marked Secure). Set it to the proxy's address to be stricter, or `false` to trust none. | private network addresses |
    | `BUDGET_ALLOWED_ORIGINS` | Only needed if the proxy doesn't pass on the `Host` header: the address you open the app at, e.g. `https://budget.home.lan`. | not set |
 3. **Move your data across** (optional). On the laptop, stop the container first so the database is fully written out, then copy the whole folder:
    ```sh
@@ -57,14 +63,19 @@ The app can run on another machine on your home network, behind a reverse proxy 
    rsync -a ~/Budget/Data/ server:/srv/budget/data/     # to wherever BUDGET_DATA_DIR points
    ```
    Make sure the container can write to it: it runs as the `node` user (uid 1000), e.g. `sudo chown -R 1000:1000 /srv/budget/data`.
-4. **Start it and set the password** on the server:
+4. **Start it** on the server, then open it and sign in straight away with `APP_USERNAME` and `APP_DEFAULT_PASSWORD` to choose your real password:
    ```sh
    docker compose up -d --build
-   docker compose exec budget node build/server.js set-password
    ```
+   Until you do, anyone who knows the default password could choose it instead. If you moved your data across, the password you already chose came with it.
 5. **Point the reverse proxy** at `http://<BUDGET_BIND>:<BUDGET_PORT>` and give it your certificate.
    - It should pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`. Caddy does by default. For nginx, add `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
-   - If the app is published on `0.0.0.0`, devices could skip the proxy and use plain HTTP. Prefer `127.0.0.1` with the proxy on the same server, or block the port with the server's firewall so only the proxy can reach it.
+   - If the app is published on `0.0.0.0`, devices could skip the proxy and use plain HTTP, and send their own `X-Forwarded-*` headers. Prefer `127.0.0.1` with the proxy on the same server, or let only the proxy reach the port, e.g. with ufw:
+     ```sh
+     sudo ufw allow from <proxy-LAN-IP> to any port 8080 proto tcp
+     sudo ufw deny 8080/tcp
+     ```
+     Docker publishes ports through its own iptables rules, which can bypass ufw. If the deny has no effect, add the rule to the `DOCKER-USER` chain instead, or firewall on your router.
 6. **Stop the laptop copy** for good with `docker compose down`, so there aren't two budgets.
 
 ## What it does
@@ -107,13 +118,15 @@ Keyboard:
 - **Tax codes:** supports 1257L-style codes, K codes, BR, D0, D1, NT, 0T and emergency (W1/M1/X) codes.
 - **Rates:** 2025/26 to 2027/28 for England, Wales and Northern Ireland. Scottish codes aren't supported yet.
 
-### Logging in
-- **One password** protects the whole app. There are no usernames. Set it with `set-password` on the server (see above); nobody can set it from the browser.
-- **Staying logged in:** each device stays logged in for 30 days after it was last used, including across server restarts.
-- **Settings, Login:** log out, log out every other device, or change the password (which also logs out every other device).
-- **Wrong passwords:** after 5 wrong tries from one device, or 20 from all devices together, logins pause for 15 minutes.
-- **Logged out mid-edit:** if a session ends while you're working (it expired, or you logged out elsewhere), a login box appears over the page. Changes you made in the meantime are kept and saved once you log in.
-- **Forgotten password:** run `set-password` again on the server.
+### Signing in
+It works the same way as the Folio app's sign-in.
+- **One account.** The username comes from `APP_USERNAME`.
+- **First sign-in:** sign in with `APP_DEFAULT_PASSWORD`, and you're taken straight to **Choose your password** before anything else. Your password must be at least 10 characters, and can't be the default password or contain the username. It's stored as a scrypt hash, and from then on the default password no longer signs in.
+- **Staying signed in:** each device stays signed in until it's left unused for `SESSION_TIMEOUT` (14 days by default), including across server restarts.
+- **Account:** the menu with your initial in the top bar has **Account** (in Settings: change your password) and **Sign out**. Changing the password signs out every other device.
+- **Wrong passwords:** after 5 failed attempts from one address in 15 minutes, that address is locked out until the 15 minutes are up. 20 failures from all addresses together also pause sign-ins.
+- **Signed out mid-edit:** if a session ends while you're working (it expired, or the password was changed elsewhere), a sign-in box appears over the page. Changes you made in the meantime are kept and saved once you sign in.
+- **Forgotten password:** run `reset-password` on the server (see [Running in Docker](#running-in-docker)). It signs everyone out, and the default password works again to choose a new one.
 
 ### Student loan
 - Shows your balance, interest rate, and this academic year's repayments and interest, read from the Student Finance website (Student Loans Company). Each check is kept, so you can see the balance over time.
@@ -133,7 +146,7 @@ Keyboard:
 
 ### Settings (the ⚙ in the top bar)
 - Currency and plan start month.
-- Log out, log out other devices, and change the password.
+- Account: who's signed in, sign out, and change the password.
 - Save status, plus JSON backup download and restore.
 - A **monthly reminder** you can add to Apple, Google or Outlook calendar: the last day of each month at 6pm.
 - Replay the tour, load the example budget, or clear everything.
@@ -145,8 +158,8 @@ Keyboard:
 - **Saving:** changes save automatically. The top bar only shows a message if saving fails ("Can't reach the server, retrying").
 - **Inspecting it:** the database uses ordinary tables you can query with any SQLite tool, for example:
   `sqlite3 data/budget.db "select name, kind from categories"`.
-- **Access:** every page of data needs the password. The server listens on `127.0.0.1` unless `HOST` says otherwise (the Docker image listens inside the container and `BUDGET_BIND` decides where it's published). Keep it on your home network behind HTTPS; it isn't hardened for the open internet.
-- **What's stored for logins:** only a scrypt hash of the password and SHA-256 hashes of session tokens, in the `meta` and `sessions` tables.
+- **Access:** all budget data needs a sign-in. The server listens on `127.0.0.1` unless `HOST` says otherwise (the Docker image listens inside the container and `BUDGET_BIND` decides where it's published). Keep it on your home network behind HTTPS; it isn't hardened for the open internet.
+- **What's stored for sign-ins:** only a scrypt hash of the password and SHA-256 hashes of session tokens, in the `meta` and `sessions` tables.
 
 ## Tech
 

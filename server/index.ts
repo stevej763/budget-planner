@@ -1,88 +1,59 @@
 import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from './app';
-import { passwordProblem, setPassword } from './auth';
-import { countSessions, openDb } from './db';
+import { authConfigProblem, DEFAULT_SESSION_MS, parseDuration, resetPassword } from './auth';
+import { countSessions, getPasswordHash, openDb } from './db';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dbPath = resolve(process.env.BUDGET_DB_PATH ?? join(root, 'data', 'budget.db'));
 const port = Number(process.env.PORT ?? 5318);
 const serveBuilt = process.argv.includes('--serve-built');
 
-/** TRUST_PROXY: unset or "false" for none, "true", a number of proxy hops, or comma-separated proxy addresses. */
+/** Private network ranges: a reverse proxy elsewhere on the home network is trusted by default, as in Folio. */
+const PRIVATE_NETWORKS = '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7';
+
+/** TRUST_PROXY: unset for private network addresses, "false" for none, "true", a number of hops, or addresses. */
 function trustProxy(value = ''): boolean | number | string {
-  if (value === '' || value === 'false') return false;
+  if (value === '') return PRIVATE_NETWORKS;
+  if (value === 'false') return false;
   if (value === 'true') return true;
   return /^\d+$/.test(value) ? Number(value) : value;
 }
 
-/** Reads a line from the terminal without echoing it, or a plain line when input is piped in. */
-function readSecret(prompt: string): Promise<string> {
-  const stdin = process.stdin;
-  if (!stdin.isTTY) {
-    return new Promise((done) => {
-      const rl = createInterface({ input: stdin });
-      rl.once('line', (line) => (done(line), rl.close()));
-      rl.once('close', () => done(''));
-    });
-  }
-  process.stdout.write(prompt);
-  return new Promise((done, fail) => {
-    let text = '';
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.setEncoding('utf8');
-    const finish = () => {
-      stdin.setRawMode(false);
-      stdin.pause();
-      stdin.off('data', onData);
-      process.stdout.write('\n');
-    };
-    const onData = (chunk: string) => {
-      for (const ch of chunk) {
-        if (ch === '\r' || ch === '\n') return finish(), done(text);
-        if (ch === '\u0003') return finish(), fail(new Error('Cancelled.'));
-        if (ch === '\u007f' || ch === '\b') text = [...text].slice(0, -1).join('');
-        else if (ch >= ' ') text += ch;
-      }
-    };
-    stdin.on('data', onData);
-  });
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
 }
 
-/** `set-password`: sets the app password and logs everyone out. Safe to run while the server is running. */
-async function setPasswordCommand() {
+/**
+ * `reset-password`: for a forgotten password. Forgets it and signs everyone out, so APP_DEFAULT_PASSWORD signs
+ * in again to choose a new one. Safe to run while the server is running.
+ */
+if (process.argv[2] === 'reset-password') {
   const db = openDb(dbPath);
-  try {
-    console.log(`Setting the Budget Planner password for ${dbPath}`);
-    const password = await readSecret('New password: ');
-    const problem = passwordProblem(password);
-    if (problem) throw new Error(problem);
-    if (process.stdin.isTTY && (await readSecret('Type it again: ')) !== password) {
-      throw new Error('The two passwords didn’t match. Run the command again.');
-    }
-    const sessions = countSessions(db);
-    await setPassword(db, password);
-    console.log(`Password set.${sessions ? ' Everyone has been logged out.' : ''}`);
-  } finally {
-    db.close();
+  if (getPasswordHash(db) === null && countSessions(db) === 0) {
+    console.log(`No password is set for ${dbPath}. Sign in with APP_USERNAME and APP_DEFAULT_PASSWORD to choose one.`);
+  } else {
+    resetPassword(db);
+    console.log(`Password reset for ${dbPath}. Everyone has been signed out.`);
+    console.log('Sign in with APP_USERNAME and APP_DEFAULT_PASSWORD to choose a new password.');
   }
+  db.close();
+  process.exit(0);
 }
 
-if (process.argv[2] === 'set-password') {
-  try {
-    await setPasswordCommand();
-    process.exit(0);
-  } catch (err) {
-    console.error((err as Error).message);
-    process.exit(1);
-  }
-}
+const username = process.env.APP_USERNAME;
+const defaultPassword = process.env.APP_DEFAULT_PASSWORD;
+const problem = authConfigProblem(username, defaultPassword);
+if (problem) fail(problem);
+
+const sessionMs = process.env.SESSION_TIMEOUT ? parseDuration(process.env.SESSION_TIMEOUT) : DEFAULT_SESSION_MS;
+if (sessionMs === null) fail('SESSION_TIMEOUT must be a number of days, hours or minutes, like 14d, 12h or 90m.');
 
 const db = openDb(dbPath);
 const app = buildApp({
   db,
+  auth: { username: username!.trim(), defaultPassword: defaultPassword!, sessionMs },
   dbPath,
   snapshotDir: join(dirname(dbPath), 'backups'),
   staticDir: serveBuilt ? join(root, 'dist') : undefined,
@@ -101,4 +72,7 @@ process.on('SIGTERM', shutdown);
 
 await app.listen({ host: process.env.HOST ?? '127.0.0.1', port });
 app.log.info(`Budget database: ${dbPath}`);
+if (getPasswordHash(db) === null) {
+  app.log.warn(`No password set yet: sign in as '${username!.trim()}' with APP_DEFAULT_PASSWORD and choose your password.`);
+}
 if (serveBuilt) app.log.info(`Open http://localhost:${port}`);

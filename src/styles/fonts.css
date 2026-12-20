@@ -1,0 +1,37 @@
+/*
+ * Public Sans, self-hosted so the app contacts nothing but its own server (and its CSP can say so).
+ * Latin subset, weights 400 to 700, from @fontsource/public-sans 5.3.1.
+ * Licence: src/assets/fonts/OFL-Public-Sans.txt (SIL OFL 1.1).
+ */
+
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/public-sans-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/public-sans-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/public-sans-latin-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/public-sans-latin-700-normal.woff2') format('woff2');
+}
