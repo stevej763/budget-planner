@@ -4,11 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n web,api -c green,blue \"vite\" \"tsx watch server/index.ts\"",
-    "start": "vite build && tsx server/index.ts --serve-built",
+    "dev": "concurrently -k -n web,api -c green,blue \"vite\" \"tsx watch --env-file-if-exists=.env server/index.ts\"",
+    "start": "vite build && tsx --env-file-if-exists=.env server/index.ts --serve-built",
     "build": "tsc -b && vite build",
-    "server": "tsx server/index.ts",
-    "set-password": "tsx server/index.ts set-password",
+    "server": "tsx --env-file-if-exists=.env server/index.ts",
+    "reset-password": "tsx --env-file-if-exists=.env server/index.ts reset-password",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },

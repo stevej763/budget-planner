@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { LoginScreen } from './components/LoginScreen';
+import { SignInScreen } from './components/SignInScreen';
+import { UserMenu } from './components/UserMenu';
 import { Tour } from './components/Tour';
 import { BudgetPage } from './pages/BudgetPage';
 import { GoalsPage } from './pages/GoalsPage';
@@ -91,6 +92,7 @@ export function App() {
           <span className="save-status" data-status={saveStatus} role="status">
             {saveStatus === 'offline' || saveStatus === 'error' || saveStatus === 'locked' ? SAVE_LABELS[saveStatus] : ''}
           </span>
+          <UserMenu />
           <a
             href="#/settings"
             className="btn btn-quiet btn-icon cog"
@@ -110,8 +112,8 @@ export function App() {
         <current.Page />
       </main>
       {tourOpen && <Tour />}
-      {/* The session lapsed: log in again over the page, keeping any unsaved changes. */}
-      {locked && <LoginScreen overlay />}
+      {/* The session lapsed: sign in again over the page, keeping any unsaved changes. */}
+      {locked && <SignInScreen overlay />}
       {toast && (
         <div className="toast" role="status">
           {toast}

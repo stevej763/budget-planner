@@ -9,9 +9,11 @@ npm run dev        # Vite on :5173 (proxies /api) + Fastify API on 127.0.0.1:531
 npm test           # Vitest: src/**/*.test.ts and server/**/*.test.ts
 npx tsc -b         # type-check (strict, noUnusedLocals/Parameters)
 npm start          # vite build, then the server serves dist/ on :5318
-npm run set-password           # set the app password in data/budget.db (BUDGET_DB_PATH for another db)
+npm run reset-password         # forget the stored password so APP_DEFAULT_PASSWORD signs in again
 docker compose up -d --build   # container, configured by .env (see .env.example); default http://localhost, data in ~/Budget/Data
 ```
+
+The server needs `APP_USERNAME` and `APP_DEFAULT_PASSWORD` or it won't start. `npm run dev`, `npm start` and `npm run reset-password` read them from `.env` if there is one (`tsx --env-file-if-exists`).
 
 Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -b && vite build`.
 
@@ -23,13 +25,14 @@ Run `npx tsc -b && npm test` before saying a change is done. The build is `tsc -
   1. Check the ports with `lsof -nP -iTCP:5173 -iTCP:5318 -iTCP:5399 -sTCP:LISTEN`.
   2. Run your own throwaway server instead (see "Browser testing").
   3. Stop it afterwards.
-- **Only read the user's database**, with `sqlite3 data/budget.db "…"`. The server migrates it automatically on start. Don't write to it, and don't run `set-password` against it.
+- **Only read the user's database**, with `sqlite3 data/budget.db "…"`. The server migrates it automatically on start. Don't write to it, and don't run `reset-password` against it.
 - **Don't commit or push** unless the user asks.
 - **No native npm dependencies.** npm on this machine blocks install scripts, so packages like `better-sqlite3` won't build. That's why the server uses `node:sqlite`.
 - **Never send requests to the real Student Finance site** in tests or browser checks. Use `fakeSlc()` from `server/studentLoan/fake.ts`. The password and secret answer are only ever held in memory (in `studentLoanRoutes`); keep them out of the db, logs, responses and error messages.
-- **Everything is behind the login.** The app may be published on the user's home network (behind their HTTPS reverse proxy), so:
-  - Every `/api` route needs a session unless it's marked `config: { public: true }`. Only health, auth status, login and logout are public; don't add more without a good reason. `auth.test.ts` checks every registered route.
-  - The password is only ever set by `set-password` on the server or changed in Settings with the current password. Never add a way to set it from the browser without one (a "first visitor picks the password" page).
+- **Everything is behind the sign-in.** The app may be published on the user's home network (behind their HTTPS reverse proxy). The sign-in deliberately works like the user's Folio app (`~/dev/finance/folio`, Spring Security): keep them alike. So:
+  - Every `/api` route needs a session unless it's marked `config: { public: true }`. Only health, `me`, login and logout are public; don't add more without a good reason.
+  - A session signed in with the default password gets 403 everywhere except routes marked `beforePasswordSet` (only choosing a password). `auth.test.ts` checks every registered route for both.
+  - The password can only be chosen with the current one, or with `APP_DEFAULT_PASSWORD` while none is stored. Never add another way to set it from the browser.
   - Store only hashes: scrypt for the password, SHA-256 for session tokens. Never log, return or store either in plain text.
   - Requests that change things must pass the same-origin check in `auth.ts`. Use JSON bodies.
   - Defaults stay safe: the server binds `HOST` (default `127.0.0.1`), and `docker-compose.yml` publishes on `127.0.0.1` unless `BUDGET_BIND` says otherwise.
@@ -55,15 +58,17 @@ src/store/
   saveQueue.ts        debounced whole-document PUT with versioning and retry
   persistence.ts      API client + JSON export/import
   backup.ts           download/restore helpers (downloadFile)
-  auth.ts             api(): fetch that locks the app on 401; login/logout/password calls; useAuthStore
+  auth.ts             api(): fetch that locks the app on 401; me/sign-in/sign-out/password calls; useAuthStore
 src/components/  grid/BudgetGrid.tsx (the spreadsheet), ui.tsx (MoneyInput, MonthSelect,
-                 InlineText, Menu/useMenu, Popover, PillPopover), dialogs, Tour, LoginScreen
+                 InlineText, Menu/useMenu, Popover, PillPopover), dialogs, Tour,
+                 SignInScreen/ChoosePasswordScreen, ChangePasswordForm, UserMenu
 src/pages/       one component per route (#/budget, #/recurring, #/salary, #/student-loan, #/goals, #/summary, #/settings)
 server/
   db.ts          node:sqlite schema migrations, loadBudget/saveBudget, prefs, sessions, daily snapshots
   app.ts         buildApp(): Fastify routes (testable with inject); trustProxy, allowedOrigins
-  auth.ts        login: scrypt password, session cookies, the /api guard and same-origin check, wrong-password limits
-  testing.ts     test helpers: loggedIn(app, db) makes app.inject send a session cookie
+  auth.ts        sign-in (like Folio's): default password, then a chosen one (scrypt); session cookies;
+                 the /api guard and same-origin check; wrong-password lockout
+  testing.ts     test helpers: TEST_AUTH, signIn(), loggedIn(app, db) makes app.inject send a session cookie
   studentLoan/   reads the balance from Student Finance (no API, so it signs in like a browser)
     client.ts    the sign-in flow, step by step, as the live site does it (documented at the top)
     browser.ts   cookie jar (RFC 6265), redirects (up to 20), form posts, request trace
@@ -73,18 +78,18 @@ server/
     routes.ts    /api/student-loan; holds the password in memory only, one check a minute
     fake.ts      replays the live sign-in on .test hosts for tests and browser checks: buildApp({ slc: fakeSlc() })
     fixtures/    the real login and balance page markup, with made-up details
-  index.ts       entry point (env: BUDGET_DB_PATH, PORT, HOST, TRUST_PROXY, BUDGET_ALLOWED_ORIGINS; --serve-built)
-                 and the `set-password` command
+  index.ts       entry point (env: APP_USERNAME, APP_DEFAULT_PASSWORD, SESSION_TIMEOUT, BUDGET_DB_PATH, PORT,
+                 HOST, TRUST_PROXY, BUDGET_ALLOWED_ORIGINS; --serve-built) and the `reset-password` command
 ```
 
 ### Data flow
-1. On boot, `main.tsx` asks `/api/auth/status` and shows `LoginScreen` until there's a session. Then it gets `/api/budget` and seeds `emptyData()` if the database is empty. It loads the result into `useBudgetStore`, starts `saveQueue`, then gets `/api/prefs`, which may open the tour.
+1. On boot, `main.tsx` asks `/api/auth/me`. It shows `SignInScreen` until there's a session, then `ChoosePasswordScreen` if `passwordChangeRequired`. Then it gets `/api/budget` and seeds `emptyData()` if the database is empty. It loads the result into `useBudgetStore`, starts `saveQueue`, then gets `/api/prefs`, which may open the tour.
 2. **Every change goes through `mutate(fn)`.** It deep-clones `data`, applies `fn` to the clone, and pushes the old copy onto `past`. That's what makes undo/redo work. Never write to `data` directly.
 3. `saveQueue` watches `data` and, 400ms after the last change, sends `PUT /api/budget {baseVersion, data}` for the **whole document**.
    - The server runs `validateBudget`, then rewrites every table in one transaction and bumps `meta.version`.
    - A stale `baseVersion` gets a 409 with the server's copy, and the client adopts it ("Loaded newer changes from another window").
    - Network errors retry with backoff.
-   - A 401 (session ended) sets `useAuthStore.locked`, which shows `LoginScreen` over the page. The edit stays unsaved and is sent once the user logs back in.
+   - A 401 (session ended) sets `useAuthStore.locked`, which shows `SignInScreen` over the page. The edit stays unsaved and is sent once the user logs back in.
    - **All API calls go through `api()`** in `src/store/auth.ts`, not bare `fetch`, so a lapsed session is handled the same way everywhere.
 4. `/api/prefs` (for example `tutorialDone`) is stored separately so it isn't undoable.
 
@@ -118,7 +123,7 @@ Use this checklist, since several places must agree:
 Optional fields on `Settings` (such as `layout`) are stored as JSON in `meta`. They need validation, but no migration.
 
 ### Front-end conventions
-- **Styling:** plain CSS. Design tokens are in `styles/tokens.css`: the "ledger pad" palette (pale green paper, green rules, grey for recurring amounts, blue for typed ones, amber and red for status) with a dark mode.
+- **Styling:** plain CSS. The server sends a strict CSP (`CONTENT_SECURITY_POLICY` in `server/app.ts`): nothing loads from other sites, so fonts and images live in the repo (Public Sans in `src/assets/fonts`, see `styles/fonts.css`). Check the browser console for CSP errors after visual changes. Design tokens are in `styles/tokens.css`: the "ledger pad" palette (pale green paper, green rules, grey for recurring amounts, blue for typed ones, amber and red for status) with a dark mode.
   - Use the tokens and avoid one-off colours.
   - Don't add `!important`. Make the selector more specific instead, and watch rule order inside media queries.
 - **Shared components:** use the ones in `ui.tsx` (`useMenu`, `Popover`/`PillPopover`, `MoneyInput`, `MonthSelect`) and the dialog pattern in `SplitDialog`/`IsaDialog` rather than new one-offs.
@@ -133,7 +138,7 @@ Optional fields on `Settings` (such as `layout`) are stored as JSON in `meta`. T
 
 ## Testing
 
-- **Unit tests** live next to their code (`*.test.ts`). The maths modules are pure and easy to test. The store tests drive `useBudgetStore.getState()` directly. The API tests use `buildApp({ db: openDb(':memory:') })` with `app.inject`, wrapped in `loggedIn(app, db)` from `server/testing.ts` so requests carry a session. Pass `now` to `buildApp` to control session expiry and login limits.
+- **Unit tests** live next to their code (`*.test.ts`). The maths modules are pure and easy to test. The store tests drive `useBudgetStore.getState()` directly. The API tests use `buildApp({ db: openDb(':memory:') })` with `app.inject`, built with `auth: TEST_AUTH` and wrapped in `loggedIn(app, db)` from `server/testing.ts` so requests carry a session. Pass `now` to `buildApp` to control session expiry and login limits.
 - **Vitest and `node:sqlite`:** Vite doesn't recognise `node:sqlite`, so `server/db.ts` loads it with `createRequire`. Keep that.
 - **Where to test:** the throwaway server below is the default. Use `npm run dev` only if the user asks, and never the Docker Compose container.
 - **Browser testing:** Playwright works, but the bundled Chromium in `~/Library/Caches/ms-playwright` must be the arm64 `chromium_headless_shell-*`. The older x86 build fails with spawn error -88. Install Playwright in the scratchpad, never in the project. Use a throwaway server:
@@ -144,12 +149,12 @@ SP=<scratchpad>; npx vite build --outDir $SP/dist-test --emptyOutDir
 const { buildApp } = await import('<repo>/server/app.ts');
 const { openDb, savePrefs, saveBudget } = await import('<repo>/server/db.ts');
 const { sampleData } = await import('<repo>/src/model/seed.ts');
-const { setPassword } = await import('<repo>/server/auth.ts');
 const db = openDb(':memory:'); savePrefs(db, { tutorialDone: true }); saveBudget(db, sampleData('2026-12'), 0);
-await setPassword(db, 'correct horse battery');
-await buildApp({ db, staticDir: '$SP/dist-test' }).listen({ host: '127.0.0.1', port: 5399 });
+await buildApp({ db, auth: { username: 'test', defaultPassword: 'first-login-key' }, staticDir: '$SP/dist-test' })
+  .listen({ host: '127.0.0.1', port: 5399 });
 " &)
-# ...drive http://localhost:5399 with Playwright: log in with that password first, then take screenshots...
+# ...drive http://localhost:5399 with Playwright: sign in as test / first-login-key, choose a password
+#    (at least 10 characters, not containing "test"), then take screenshots...
 pkill -f "port: 5399"; rm -rf $SP/dist-test
 ```
 

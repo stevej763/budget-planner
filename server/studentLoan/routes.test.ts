@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app';
 import { openDb } from '../db';
-import { loggedIn } from '../testing';
+import { loggedIn, TEST_AUTH } from '../testing';
 import { FAKE_LOGIN, fakeSlc, type FakeSlcOptions } from './fake';
 
 const login = { ...FAKE_LOGIN };
-const setup = async (opts: FakeSlcOptions = {}, db = openDb(':memory:')) => ({ db, app: await loggedIn(buildApp({ db, slc: fakeSlc(opts) }), db) });
+const setup = async (opts: FakeSlcOptions = {}, db = openDb(':memory:')) => ({ db, app: await loggedIn(buildApp({ auth: TEST_AUTH, db, slc: fakeSlc(opts) }), db) });
 
 describe('student loan API', () => {
   beforeEach(() => {
@@ -36,7 +36,7 @@ describe('student loan API', () => {
   it('forgets the password when the app restarts', async () => {
     const { db, app } = await setup();
     await app.inject({ method: 'PUT', url: '/api/student-loan/login', payload: login });
-    const restarted = await loggedIn(buildApp({ db, slc: fakeSlc() }), db);
+    const restarted = await loggedIn(buildApp({ auth: TEST_AUTH, db, slc: fakeSlc() }), db);
     expect((await restarted.inject({ method: 'GET', url: '/api/student-loan' })).json()).toMatchObject({
       username: FAKE_LOGIN.username,
       unlocked: false,

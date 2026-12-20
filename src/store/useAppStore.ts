@@ -9,7 +9,7 @@ export const SAVE_LABELS: Record<SaveStatus, string> = {
   saving: 'Saving…',
   offline: 'Can’t reach the server, retrying',
   error: 'Couldn’t save, retrying',
-  locked: 'Log in to save your changes',
+  locked: 'Sign in to save your changes',
 };
 
 interface AppState {

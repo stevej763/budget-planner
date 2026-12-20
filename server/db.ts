@@ -187,13 +187,18 @@ export function savePrefs(db: Db, patch: Partial<Prefs>): Prefs {
 
 // ---- Login (see auth.ts) ----
 
-/** The app password as an encoded scrypt hash (see auth.ts), or null if none has been set yet. */
+/** The app password as an encoded scrypt hash (see auth.ts), or null until one has been chosen. */
 export function getPasswordHash(db: Db): string | null {
   return getMeta(db, 'passwordHash') ?? null;
 }
 
 export function setPasswordHash(db: Db, hash: string) {
   setMeta(db, 'passwordHash', hash);
+}
+
+/** Back to the first-start state, where APP_DEFAULT_PASSWORD signs in to choose a new password. */
+export function clearPasswordHash(db: Db) {
+  db.prepare("DELETE FROM meta WHERE key = 'passwordHash'").run();
 }
 
 export interface SessionRow {
